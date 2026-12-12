@@ -126,6 +126,10 @@ pub struct RouteAnswer {
     pub problem: Option<RouteProblem>,
 }
 
+/// The shown way's mask off its pistes (ARGB): green alone, which the land's shader takes as "another
+/// piste than the way's", faded. A picked piste's mask is white on black: nothing faded.
+const ROUTE_ELSEWHERE: u32 = 0xFF00_FF00;
+
 /// A walk's line drawn this high over the snow, as a lift's cable is drawn over it.
 const WALK_UP_M: f64 = 2.0;
 
@@ -224,6 +228,21 @@ fn whole_way_yaw(points: &[[f64; 3]]) -> Option<f64> {
     };
     Some((side * axis[0]).atan2(side * axis[1]))
 }
+/// A way spreading this far over the land (metres, corner to corner) or less is framed from the camera's
+/// own height; one spreading LONG_WAY_M or more from TOP_PITCH, more from above, so its far end isn't
+/// lost behind the land or foreshortened to a line; between, in between.
+const SHORT_WAY_M: f64 = 700.0;
+const LONG_WAY_M: f64 = 2500.0;
+const TOP_PITCH: f64 = 1.05;
+
+/// How far over the land the camera frames a whole way spreading `spread_m` (corner to corner), as it
+/// is at `pitch` (the resort's at `least`): tipped further over for a longer way, never less.
+fn whole_way_pitch(spread_m: f64, pitch: f64, least: f64) -> f64 {
+    let t = ((spread_m - SHORT_WAY_M) / (LONG_WAY_M - SHORT_WAY_M)).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    pitch.max(least + (TOP_PITCH - least) * t)
+}
+
 /// The flag at the way's end stands on the ground: its foot this far over it, so the snow doesn't hide it.
 const END_RISE_M: f64 = 1.0;
 
@@ -343,10 +362,20 @@ fn route_of(r: &ResortFrame, ways: &[NetWay], route: &ski::Route) -> RouteWay {
 }
 
 /// The shown way's pistes as a mask over the land, as `picked_piste`'s: each piste leg's line, a little
-/// wider than painted, so the land's shader draws the pistes there in their colours in full.
+/// wider than painted, white, so the land's shader draws the pistes there in their colours in full and
+/// lit; everywhere else green alone, so it fades the other pistes, for the way to stand out.
 pub(super) fn route_mask(r: &ResortFrame, route: &ski::Route) -> Option<PisteMap> {
     let px = PICKED_PX / (2.0 * r.half);
     let width = ((look::number(&["pistes", "widthM"]) / r.ground_scale) * px * 1.6).max(3.0) as f32;
+    let side = PICKED_PX as f32;
+    let elsewhere = PisteShape {
+        points: vec![0.0, 0.0, side, 0.0, side, side, 0.0, side],
+        area: true,
+        fill: ROUTE_ELSEWHERE,
+        edge: ROUTE_ELSEWHERE,
+        edge_width: 1.0,
+        fill_width: 0.0,
+    };
     let shapes: Vec<PisteShape> = route
         .legs
         .iter()
@@ -364,7 +393,7 @@ pub(super) fn route_mask(r: &ResortFrame, route: &ski::Route) -> Option<PisteMap
             fill_width: width,
         })
         .collect();
-    (!shapes.is_empty()).then_some(PisteMap { size: PICKED_PX as u32, shapes })
+    (!shapes.is_empty()).then(|| PisteMap { size: PICKED_PX as u32, shapes: std::iter::once(elsewhere).chain(shapes).collect() })
 }
 
 impl Scene {
@@ -466,9 +495,10 @@ impl Scene {
         }
     }
 
-    /// A resort on its own: the camera glides to see the shown way whole, or its leg `leg`, turned and
-    /// tipped as it is, in the picture above its bottom `covered` (density-independent pixels, as `frame`'s:
-    /// what the phone's card hides). False, and nothing moves, with no way shown (or no such leg).
+    /// A resort on its own: the camera glides to see the shown way whole, or its leg `leg` (turned and
+    /// tipped as it is; the whole way turned along the picture, and a long one seen from further above),
+    /// in the picture above its bottom `covered` (density-independent pixels, as `frame`'s: what the
+    /// phone's card hides). False, and nothing moves, with no way shown (or no such leg).
     pub fn orbit_frame_route(&self, leg: Option<u32>, covered: f64) -> bool {
         let Some(r) = &self.resort else { return false };
         let mut live = self.live();
@@ -491,12 +521,20 @@ impl Scene {
         let at = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
         // The whole way also turned to lie along the picture's height, looking up the land; a leg as it is.
         let yaw = if leg.is_none() { whole_way_yaw(&points).map(|yaw| nearest_turn(live.cam.yaw, yaw)) } else { None };
+        // A long way also from further above.
+        let spread = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+        let pitch = leg.is_none().then(|| whole_way_pitch(spread, live.cam.pitch, r.pitch)).filter(|&p| p > live.cam.pitch);
         let (w, h) = if live.size.0 > 0.0 { live.size } else { (400.0, 800.0) };
         // Fitted in what the card leaves of the picture (at least a third of it), then the target moved so
         // the way is in the middle of that: as a finger moving the land up by half what's hidden.
         let covered = covered.clamp(0.0, h * 2.0 / 3.0);
         let seen = h - covered;
-        let view = View { target: [at[0], r.ground(at[0], at[1]), at[1]], yaw: yaw.unwrap_or(live.cam.yaw), ..live.cam };
+        let view = View {
+            target: [at[0], r.ground(at[0], at[1]), at[1]],
+            yaw: yaw.unwrap_or(live.cam.yaw),
+            pitch: pitch.unwrap_or(live.cam.pitch),
+            ..live.cam
+        };
         let first = live.first_distance;
         // Fitted to the whole picture, then back by as much as the card takes of its height (the camera's
         // angle is the picture's height, so a shorter picture can't be fitted as one of its own), and a
@@ -505,23 +543,34 @@ impl Scene {
         let fitted = fit_distance(&view, &points, w, h) * h / seen.max(1.0) * room;
         let closest = if leg.is_some() { 0.08 } else { 0.2 };
         let distance = if first > 0.0 { fitted.clamp(first * closest, first * 4.0) } else { fitted };
-        let k = distance / h.max(1.0) * covered / 2.0;
+        // The land seen more from above moves further up the picture for each metre: less of it.
+        let k = distance / h.max(1.0) * covered / 2.0 * r.pitch.sin() / view.pitch.sin().max(0.1);
         let (sin, cos) = view.yaw.sin_cos();
         let at = [at[0] + k * sin, at[1] + k * cos];
         live.touched = true;
         live.glide = None;
-        live.fly = Some(Fly { at, distance: Some(distance), yaw });
+        live.fly = Some(Fly { at, distance: Some(distance), yaw, pitch });
         true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::whole_way_yaw;
+    use super::{TOP_PITCH, whole_way_pitch, whole_way_yaw};
     use std::f64::consts::{FRAC_PI_2, PI};
 
     fn close(a: f64, b: f64) -> bool {
         (a - b + PI).rem_euclid(2.0 * PI) - PI < 1e-9 && (b - a + PI).rem_euclid(2.0 * PI) - PI < 1e-9
+    }
+
+    #[test]
+    fn a_long_way_is_seen_from_further_above() {
+        let resort = 0.56;
+        assert_eq!(whole_way_pitch(400.0, resort, resort), resort, "a short way as the camera is");
+        assert_eq!(whole_way_pitch(5000.0, resort, resort), TOP_PITCH, "a long one from above");
+        let between = whole_way_pitch(1600.0, resort, resort);
+        assert!(resort < between && between < TOP_PITCH, "{between}");
+        assert_eq!(whole_way_pitch(5000.0, 1.3, resort), 1.3, "never lower than the camera already is");
     }
 
     #[test]

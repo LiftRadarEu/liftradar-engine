@@ -540,6 +540,10 @@ fn heightAt(x: f32, z: f32) -> f32 {
 const SKY = SHADING_SKY;
 const FANTASY_SKY = FANTASY_MAP_SKY;
 const PAPER_SHADE = FANTASY_MAP_SHADE / FANTASY_MAP_PAPER; // what paper turns to in shadow, as a tint
+// While a way is shown, the other pistes' colour faded by this much, and the marked one's glow.
+const ROUTE_FADE = 0.7;
+const ROUTE_GLOW = 0.6;
+const ROUTE_CLEAR = 0.7;
 
 struct LandOut {
   @builtin(position) pos: vec4f,
@@ -822,7 +826,14 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
     min(pisteMaskAt(uv + vec2f(reach, 0.0)), pisteMaskAt(uv - vec2f(reach, 0.0))),
     min(pisteMaskAt(uv + vec2f(0.0, reach)), pisteMaskAt(uv - vec2f(0.0, reach))),
   );
-  let line = piste * (1.0 - outside) * real.pisteAccent * 0.8;
+  // What's marked (\`picked\`): red, a picked piste or the shown way's, in its colour in full; green
+  // without red, the pistes off the way while one is shown, faded so the way stands out.
+  let mark = textureSample(picked, linearClamp, uv).xy;
+  // Close up within the piste's own edges; from afar, where a piste is a pixel or two and its picture blurred,
+  // the way's whole band, so a long way framed from above keeps its colour.
+  let full = mark.x * max(piste, smoothstep(1.0, 6.0, metresPerPx));
+  let faded = mark.y * (1.0 - mark.x) * ROUTE_FADE;
+  let line = piste * (1.0 - outside) * real.pisteAccent * 0.8 * (1.0 - faded);
   // Its colour: near the edge the picture's colour can be part white, so the hue is taken back to the
   // pistes' own paleness, then deepened.
   let away = vec3f(1.0) - pisteColor;
@@ -831,8 +842,26 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
   // The whole piste in a paler wash of it, lit as the snow is (pisteFill; none on a day): up to 1 how
   // much of it, above 1 the wash deeper too.
   let paler = mix(vec3f(1.0), pow(hue, vec3f(1.5 * 2.2 * max(real.pisteFill, 1.0))), piste * min(real.pisteFill, 1.0));
-  // The picked piste in its colour in full, as its edge is (within the piste's own edges).
-  let wash = mix(paler, accent, textureSample(picked, linearClamp, uv).x * piste);
+  // The marked piste's colour: from afar, where its band is wider than the piste's few pixels, the most
+  // coloured of the piste's picture round it, so the band is the piste's colour, not white.
+  var tint = pisteColor;
+  if (full > 0.0 && piste < 0.9) {
+    let px = metresPerPx / (f32(gridN() - 1) * land.spacing);
+    for (var ring = 1; ring <= 3; ring++) {
+      for (var k = 0; k < 8; k++) {
+        let a = f32(k) * 0.7853982;
+        let c = textureSampleLevel(map, linearClamp, uv + vec2f(cos(a), sin(a)) * px * f32(ring), 0.0).xyz;
+        if (min(min(c.x, c.y), c.z) < min(min(tint.x, tint.y), tint.z)) {
+          tint = c;
+        }
+      }
+    }
+  }
+  let tintAway = vec3f(1.0) - tint;
+  let marked = pow(vec3f(1.0) - tintAway / max(max(max(tintAway.x, tintAway.y), tintAway.z), 0.0001) * 0.3, vec3f(4.0 * 2.2));
+  // The picked piste in its colour in full, as its edge is (within the piste's own edges); the others
+  // paler while a way is shown.
+  let wash = mix(mix(paler, vec3f(1.0), faded), marked, full);
 
   // Forest below the treeline, in patches, never on a piste or a cliff: from afar only, where the
   // trees themselves are too small to see (close up, the tree models are the forest).
@@ -884,6 +913,8 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
   let daylight = 0.35 + 0.65 * smoothstep(-0.05, 0.4, sun.y);
   let skyLight = REALISTIC_SKY_AMBIENT * (real.skyStrength * daylight * (0.55 + 0.45 * nn.y) * ao);
   var rgb = ground * (sunLin * (diffuse * sunlight) + skyLight);
+  // The marked piste glows a little in its colour, so it shows in the shade and from afar too.
+  rgb = rgb + marked * full * (1.0 - rock) * (1.0 - forest) * ROUTE_GLOW;
 
   // Sparkle: tiny facets of snow catching the sun, fixed on the ground so they don't flicker. Only close up,
   // where a facet is bigger than a pixel, and only in the lucky cells.
@@ -906,7 +937,8 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
   let air = 1.0 - exp((-length(toLand) / land.fogFar) * 1.1 * real.haze);
   let edgeOf = max(abs(uv.x - 0.5), abs(uv.y - 0.5));
   let fade = max(air * 0.9, smoothstep(0.5 - SHADING_EDGE_HAZE, 0.5 - 0.01, edgeOf));
-  return realToScreen(mix(rgb, behind * 0.95, fade));
+  // The marked piste through less of the air, so a long way seen whole keeps its colour far off.
+  return realToScreen(mix(rgb, behind * 0.95, fade * (1.0 - full * ROUTE_CLEAR)));
 }
 
 // The sky behind the realistic land, where nothing has been drawn: the ray through each pixel.

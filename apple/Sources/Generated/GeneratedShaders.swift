@@ -805,6 +805,10 @@ fragment realSnowFragmentOutput realSnowFragment(
         metal::coord::normalized
     );
     const LandOut in_4 = { pos_4, varyings_5.normal, varyings_5.world_5 };
+    metal::float3 tint = {};
+    bool local = {};
+    int ring = 1;
+    int k = {};
     metal::float2 slope = metal::float2(0.0);
     metal::float2 across = metal::float2(0.0);
     float strata = 0.0;
@@ -845,102 +849,170 @@ fragment realSnowFragmentOutput realSnowFragment(
     float _e137 = pisteMaskAt(_e4 + metal::float2(0.0, reach), map, linearClamp);
     float _e141 = pisteMaskAt(_e4 - metal::float2(0.0, reach), map, linearClamp);
     float outside = metal::min(metal::min(_e128, _e132), metal::min(_e137, _e141));
-    float _e149 = real.pisteAccent;
-    float line = ((piste_2 * (1.0 - outside)) * _e149) * 0.8;
+    metal::float4 _e146 = picked.sample(linearClamp, _e4);
+    metal::float2 mark = _e146.xy;
+    float full = mark.x * metal::max(piste_2, metal::smoothstep(1.0, 6.0, metresPerPx));
+    float faded = (mark.y * (1.0 - mark.x)) * 0.7;
+    float _e166 = real.pisteAccent;
+    float line = (((piste_2 * (1.0 - outside)) * _e166) * 0.8) * (1.0 - faded);
     metal::float3 away = metal::float3(1.0) - pisteColor;
     metal::float3 hue = metal::float3(1.0) - ((away / metal::float3(metal::max(metal::max(metal::max(away.x, away.y), away.z), 0.0001))) * 0.3);
     metal::float3 accent = metal::pow(hue, metal::float3(8.8));
-    float _e177 = real.pisteFill;
-    float _e186 = real.pisteFill;
-    metal::float3 paler = metal::mix(metal::float3(1.0), metal::pow(hue, metal::float3(3.3 * metal::max(_e177, 1.0))), piste_2 * metal::min(_e186, 1.0));
-    metal::float4 _e193 = picked.sample(linearClamp, _e4);
-    metal::float3 wash = metal::mix(paler, accent, _e193.x * piste_2);
+    float _e197 = real.pisteFill;
+    float _e206 = real.pisteFill;
+    metal::float3 paler = metal::mix(metal::float3(1.0), metal::pow(hue, metal::float3(3.3 * metal::max(_e197, 1.0))), piste_2 * metal::min(_e206, 1.0));
+    tint = pisteColor;
+    if (full > 0.0) {
+        local = piste_2 < 0.9;
+    } else {
+        local = false;
+    }
+    bool _e219 = local;
+    if (_e219) {
+        int _e220 = gridN(land);
+        float _e226 = land.spacing;
+        float px = metresPerPx / (static_cast<float>(as_type<int>(as_type<uint>(_e220) - as_type<uint>(1))) * _e226);
+        uint2 loop_bound = uint2(4294967295u);
+        bool loop_init = true;
+        while(true) {
+            if (metal::all(loop_bound == uint2(0u))) { break; }
+            loop_bound -= uint2(loop_bound.y == 0u, 1u);
+            if (!loop_init) {
+                int _e274 = ring;
+                ring = as_type<int>(as_type<uint>(_e274) + as_type<uint>(1));
+            }
+            loop_init = false;
+            int _e231 = ring;
+            if (_e231 <= 3) {
+            } else {
+                break;
+            }
+            {
+                k = 0;
+                uint2 loop_bound_1 = uint2(4294967295u);
+                bool loop_init_1 = true;
+                while(true) {
+                    if (metal::all(loop_bound_1 == uint2(0u))) { break; }
+                    loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+                    if (!loop_init_1) {
+                        int _e271 = k;
+                        k = as_type<int>(as_type<uint>(_e271) + as_type<uint>(1));
+                    }
+                    loop_init_1 = false;
+                    int _e236 = k;
+                    if (_e236 < 8) {
+                    } else {
+                        break;
+                    }
+                    {
+                        int _e239 = k;
+                        float a_1 = static_cast<float>(_e239) * 0.7853982;
+                        int _e249 = ring;
+                        metal::float4 _e254 = map.sample(linearClamp, _e4 + ((metal::float2(metal::cos(a_1), metal::sin(a_1)) * px) * static_cast<float>(_e249)), metal::level(0.0));
+                        metal::float3 c_2 = _e254.xyz;
+                        float _e262 = tint.x;
+                        float _e264 = tint.y;
+                        float _e267 = tint.z;
+                        if (metal::min(metal::min(c_2.x, c_2.y), c_2.z) < metal::min(metal::min(_e262, _e264), _e267)) {
+                            tint = c_2;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    metal::float3 _e278 = tint;
+    metal::float3 tintAway = metal::float3(1.0) - _e278;
+    metal::float3 marked = metal::pow(metal::float3(1.0) - ((tintAway / metal::float3(metal::max(metal::max(metal::max(tintAway.x, tintAway.y), tintAway.z), 0.0001))) * 0.3), metal::float3(8.8));
+    metal::float3 wash = metal::mix(metal::mix(paler, metal::float3(1.0), faded), marked, full);
     float ragged = metal::smoothstep(0.25, 0.6, lk.w + ((fbm - 0.5) * 0.35));
     float afar = metal::smoothstep(0.5, 3.0, metresPerPx);
-    float _e221 = real.forest;
-    float forest = (((ragged * afar) * (1.0 - metal::smoothstep(0.35, 0.6, steep))) * (1.0 - piste_2)) * _e221;
-    float _e237 = real.detailCells;
-    metal::float2 q = metal::mix(metal::float2(in_4.world.x / 1.2, in_4.world.z / 6.0), world_10.xz / metal::float2(3.0), rock_1) / metal::float2(_e237);
+    float _e325 = real.forest;
+    float forest = (((ragged * afar) * (1.0 - metal::smoothstep(0.35, 0.6, steep))) * (1.0 - piste_2)) * _e325;
+    float _e341 = real.detailCells;
+    metal::float2 q = metal::mix(metal::float2(in_4.world.x / 1.2, in_4.world.z / 6.0), world_10.xz / metal::float2(3.0), rock_1) / metal::float2(_e341);
     metal::float2 qx = metal::dfdx(q);
     metal::float2 qy = metal::dfdy(q);
     float near = 1.0 - metal::smoothstep(1.5, 6.0, metresPerPx);
-    float _e249 = real.detail;
-    float _e253 = real.groomed;
-    float bump = (_e249 * near) * metal::mix(0.07 * (1.0 - (piste_2 * metal::min(_e253, 1.0))), 0.9, rock_1);
+    float _e353 = real.detail;
+    float _e357 = real.groomed;
+    float bump = (_e353 * near) * metal::mix(0.07 * (1.0 - (piste_2 * metal::min(_e357, 1.0))), 0.9, rock_1);
     if (bump > 0.0) {
-        metal::float4 _e271 = detail.sample(linearRepeatMip, q, metal::gradient2d(qx, qy));
-        float _e278 = real.detailGain;
-        slope = ((_e271.yz - metal::float2(0.5)) / metal::float2(_e278)) * 0.8;
+        metal::float4 _e375 = detail.sample(linearRepeatMip, q, metal::gradient2d(qx, qy));
+        float _e382 = real.detailGain;
+        slope = ((_e375.yz - metal::float2(0.5)) / metal::float2(_e382)) * 0.8;
     }
     if (track_2.y > 0.0) {
-        metal::float2 _e289 = grooveAcross(_e4, land, tracks, linearClamp);
-        across = _e289;
+        metal::float2 _e393 = grooveAcross(_e4, land, tracks, linearClamp);
+        across = _e393;
     }
-    float _e291 = slope.x;
-    float _e293 = slope.y;
-    float _e299 = across.x;
-    float _e301 = across.y;
-    metal::float3 nn = metal::normalize((n_3 + (metal::float3(_e291, 0.0, _e293) * bump)) + (metal::float3(_e299, 0.0, _e301) * 2.0));
-    float _e320 = real.detailCells;
-    metal::float2 sq = metal::float2((in_4.world.y / 2.5) + (fbm * 3.0), in_4.world.x / 300.0) / metal::float2(_e320);
+    float _e395 = slope.x;
+    float _e397 = slope.y;
+    float _e403 = across.x;
+    float _e405 = across.y;
+    metal::float3 nn = metal::normalize((n_3 + (metal::float3(_e395, 0.0, _e397) * bump)) + (metal::float3(_e403, 0.0, _e405) * 2.0));
+    float _e424 = real.detailCells;
+    metal::float2 sq = metal::float2((in_4.world.y / 2.5) + (fbm * 3.0), in_4.world.x / 300.0) / metal::float2(_e424);
     metal::float2 sx = metal::dfdx(sq);
     metal::float2 sy = metal::dfdy(sq);
     if (rock_1 > 0.0) {
-        metal::float4 _e331 = detail.sample(linearRepeatMip, sq, metal::gradient2d(sx, sy));
-        strata = _e331.x;
+        metal::float4 _e435 = detail.sample(linearRepeatMip, sq, metal::gradient2d(sx, sy));
+        strata = _e435.x;
     }
-    float _e333 = strata;
-    float _e339 = real.detail;
-    metal::float3 rockAlbedo = metal::mix(metal::float3(0.07, 0.062, 0.055), metal::float3(0.22, 0.2, 0.18), metal::clamp(((_e333 * fbm) * 1.6) * _e339, 0.0, 1.0));
-    float _e357 = real.groomed;
-    metal::float3 snowAlbedo = metal::float3(0.9, 0.92, 0.96) * ((1.0 + ((piste_2 * 0.04) * _e357)) - (((1.0 - piste_2) * (fbm - 0.5)) * 0.06));
+    float _e437 = strata;
+    float _e443 = real.detail;
+    metal::float3 rockAlbedo = metal::mix(metal::float3(0.07, 0.062, 0.055), metal::float3(0.22, 0.2, 0.18), metal::clamp(((_e437 * fbm) * 1.6) * _e443, 0.0, 1.0));
+    float _e461 = real.groomed;
+    metal::float3 snowAlbedo = metal::float3(0.9, 0.92, 0.96) * ((1.0 + ((piste_2 * 0.04) * _e461)) - (((1.0 - piste_2) * (fbm - 0.5)) * 0.06));
     metal::float3 packed = snowAlbedo * metal::mix(1.0, 0.86, metal::smoothstep(0.4, 0.7, track_2.x));
     metal::float3 snowy = metal::mix(packed * wash, accent, line);
     metal::float3 ground_2 = metal::mix(metal::mix(snowy, metal::float3(0.035, 0.055, 0.045) * (0.6 + (fbm * 0.8)), forest), rockAlbedo, rock_1);
     metal::float3 sun_1 = land.sunDir;
-    metal::float3 _e400 = land.sunColor;
-    float _e406 = real.sunStrength;
-    metal::float3 sunLin_1 = metal::pow(_e400, metal::float3(2.2)) * _e406;
+    metal::float3 _e504 = land.sunColor;
+    float _e510 = real.sunStrength;
+    metal::float3 sunLin_1 = metal::pow(_e504, metal::float3(2.2)) * _e510;
     float ndl = metal::dot(nn, sun_1);
-    float _e411 = real.wrap;
-    float _e415 = real.wrap;
-    float wrapped_1 = metal::clamp((ndl + _e411) / (1.0 + _e415), 0.0, 1.0);
+    float _e515 = real.wrap;
+    float _e519 = real.wrap;
+    float wrapped_1 = metal::clamp((ndl + _e515) / (1.0 + _e519), 0.0, 1.0);
     float diffuse = metal::mix(wrapped_1, metal::max(ndl, 0.0), metal::max(rock_1, forest));
-    float _e433 = real.aoStrength;
-    float ao = metal::clamp(1.0 - (((1.0 - lk.x) * 1.8) * _e433), 0.1, 1.0);
+    float _e537 = real.aoStrength;
+    float ao = metal::clamp(1.0 - (((1.0 - lk.x) * 1.8) * _e537), 0.1, 1.0);
     float daylight = 0.35 + (0.65 * metal::smoothstep(-0.05, 0.4, sun_1.y));
-    float _e450 = real.skyStrength;
-    metal::float3 skyLight = metal::float3(0.3, 0.45, 0.8) * (((_e450 * daylight) * (0.55 + (0.45 * nn.y))) * ao);
+    float _e554 = real.skyStrength;
+    metal::float3 skyLight = metal::float3(0.3, 0.45, 0.8) * (((_e554 * daylight) * (0.55 + (0.45 * nn.y))) * ao);
     rgb = ground_2 * ((sunLin_1 * (diffuse * sunlight_4)) + skyLight);
+    metal::float3 _e573 = rgb;
+    rgb = _e573 + ((((marked * full) * (1.0 - rock_1)) * (1.0 - forest)) * 0.6);
     if (metresPerPx < 1.2) {
         metal::float2 cell_1 = metal::floor(world_10.xz / metal::float2(0.6));
-        float _e476 = whiteAt(cell_1, real, detail);
-        float lucky = metal::step(0.97, _e476);
+        float _e591 = whiteAt(cell_1, real, detail);
+        float lucky = metal::step(0.97, _e591);
         if (lucky > 0.0) {
-            metal::float3 _e483 = land.eye;
-            metal::float3 V = metal::normalize(_e483 - world_10);
-            float _e490 = whiteAt(cell_1 + metal::float2(101.0, 37.0), real, detail);
-            float _e497 = whiteAt(cell_1 + metal::float2(53.0, 179.0), real, detail);
-            metal::float3 facet = metal::normalize(n_3 + (metal::float3(_e490 - 0.5, 0.3, _e497 - 0.5) * 0.7));
+            metal::float3 _e598 = land.eye;
+            metal::float3 V = metal::normalize(_e598 - world_10);
+            float _e605 = whiteAt(cell_1 + metal::float2(101.0, 37.0), real, detail);
+            float _e612 = whiteAt(cell_1 + metal::float2(53.0, 179.0), real, detail);
+            metal::float3 facet = metal::normalize(n_3 + (metal::float3(_e605 - 0.5, 0.3, _e612 - 0.5) * 0.7));
             float glint_1 = metal::pow(metal::max(metal::dot(metal::reflect(sun_1 * -1.0, facet), V), 0.0), 40.0);
             float snowOnly = (1.0 - rock_1) * (1.0 - forest);
-            float _e530 = real.sparkle;
-            float sparkle = (((((lucky * glint_1) * sunlight_4) * snowOnly) * (1.0 - metal::smoothstep(0.3, 1.2, metresPerPx))) * _e530) * 4.0;
-            metal::float3 _e534 = rgb;
-            rgb = _e534 + (sunLin_1 * sparkle);
+            float _e645 = real.sparkle;
+            float sparkle = (((((lucky * glint_1) * sunlight_4) * snowOnly) * (1.0 - metal::smoothstep(0.3, 1.2, metresPerPx))) * _e645) * 4.0;
+            metal::float3 _e649 = rgb;
+            rgb = _e649 + (sunLin_1 * sparkle);
         }
     }
-    metal::float3 _e539 = land.eye;
-    metal::float3 toLand = world_10 - _e539;
-    metal::float3 _e548 = skyColor(metal::normalize(metal::float3(toLand.x, metal::max(toLand.y, 0.0), toLand.z)), land, real);
-    float _e553 = land.fogFar;
-    float _e559 = real.haze;
-    float air = 1.0 - metal::exp(((-(metal::length(toLand)) / _e553) * 1.1) * _e559);
+    metal::float3 _e654 = land.eye;
+    metal::float3 toLand = world_10 - _e654;
+    metal::float3 _e663 = skyColor(metal::normalize(metal::float3(toLand.x, metal::max(toLand.y, 0.0), toLand.z)), land, real);
+    float _e668 = land.fogFar;
+    float _e674 = real.haze;
+    float air = 1.0 - metal::exp(((-(metal::length(toLand)) / _e668) * 1.1) * _e674);
     float edgeOf = metal::max(metal::abs(_e4.x - 0.5), metal::abs(_e4.y - 0.5));
     float fade = metal::max(air * 0.9, metal::smoothstep(0.41, 0.49, edgeOf));
-    metal::float3 _e579 = rgb;
-    metal::float4 _e583 = realToScreen(metal::mix(_e579, _e548 * 0.95, fade), real);
-    return realSnowFragmentOutput { _e583 };
+    metal::float3 _e694 = rgb;
+    metal::float4 _e703 = realToScreen(metal::mix(_e694, _e663 * 0.95, fade * (1.0 - (full * 0.7))), real);
+    return realSnowFragmentOutput { _e703 };
 }
 
 

@@ -189,7 +189,10 @@ fn the_way_shown_is_marked_and_framed() {
     scene.show_route(Some(0));
     let mask = scene.picked_piste().expect("its pistes");
     assert_eq!(mask.size, 2048);
-    assert!(!mask.shapes.is_empty() && mask.shapes.iter().all(|s| !s.area && s.points.len() >= 4));
+    // First the whole square green alone (the other pistes faded), then the way's pistes white over it.
+    let (elsewhere, pistes) = mask.shapes.split_first().expect("shapes");
+    assert!(elsewhere.area && elsewhere.fill == 0xFF00_FF00, "{elsewhere:?}");
+    assert!(!pistes.is_empty() && pistes.iter().all(|s| !s.area && s.points.len() >= 4 && s.fill == 0xFFFF_FFFF));
     assert!(mask.shapes.iter().flat_map(|s| &s.points).all(|v| (-1.0..=2049.0).contains(v)), "on the land's square");
 
     // A tap's pick is marked instead while it's there; unpicked, the way is back.

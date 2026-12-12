@@ -143,8 +143,9 @@ const SKI_ACROSS_GRADE: f64 = 0.04;
 const SKI_ACROSS_MS: f64 = 4.0;
 /// A walk longer than a join costs this much more, so a way takes one only for a gap.
 const GAP_S: f64 = 20.0;
-/// A walk this short is no leg of its own: it goes into the leg next to it.
-const SHORT_WALK_M: f64 = 25.0;
+/// A walk this short (up a little, or across) is no leg of its own: it goes into the leg next to it, a
+/// part of the way skied or ridden, not a step on foot.
+const SHORT_WALK_M: f64 = 50.0;
 /// Cuts of a piste this near each other are one.
 const SAME_CUT_M: f64 = 3.0;
 /// "Fewer lifts": each lift costs this many seconds more.
@@ -883,6 +884,23 @@ mod tests {
         let routes = net.routes(RouteStart::LiftTop(0), 1, RouteOptions::default()).expect("ways");
         let kinds: Vec<RouteKind> = routes.iter().map(|r| r.kind).collect();
         assert!(!kinds.contains(&RouteKind::FewerLifts), "the same way as the quickest: {kinds:?}");
+    }
+
+    /// A few tens of metres on foot between a lift and a piste are part of the way, not a step of their
+    /// own; a hundred are a walk.
+    #[test]
+    fn a_short_walk_is_part_of_the_way() {
+        let net = Network::build(
+            vec![
+                lift((40.0, 1000.0), (40.0, 0.0), LiftKind::Chair, Some(true)),
+                lift((100.0, 1000.0), (100.0, 0.0), LiftKind::Chair, Some(true)),
+            ],
+            vec![piste(&[(0.0, 0.0), (0.0, 1000.0)], PisteColour::Blue, "P")],
+        );
+        let near = net.routes(RouteStart::LiftTop(0), 0, RouteOptions::default()).expect("down the piste");
+        assert_eq!(ridden(&near[0]), ["piste [0]"], "40 m across at each end, in the piste's leg");
+        let far = net.routes(RouteStart::LiftTop(0), 1, RouteOptions::default()).expect("down the piste, then across");
+        assert_eq!(ridden(&far[0]), ["piste [0]", "walk"]);
     }
 
     /// Down to a piste across the snow is skied, quicker than on foot; on the flat or up, walked.

@@ -324,13 +324,14 @@ struct Live {
     ground: Vec<u8>,
 }
 
-/// Where the camera is gliding to: a point on the land (x, z), and, for `orbit_locate`, how far off and
-/// turned which way it ends.
+/// Where the camera is gliding to: a point on the land (x, z), and, for `orbit_locate` and a way framed,
+/// how far off, turned which way and tipped how far over it ends.
 #[derive(Clone, Copy)]
 struct Fly {
     at: [f64; 2],
     distance: Option<f64>,
     yaw: Option<f64>,
+    pitch: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -1764,7 +1765,7 @@ impl Scene {
         let Some(at) = r.on_land(lat, lon) else { return false };
         let mut live = self.live();
         live.touched = true;
-        live.fly = Some(Fly { at, distance: None, yaw: None });
+        live.fly = Some(Fly { at, distance: None, yaw: None, pitch: None });
         true
     }
 
@@ -1781,7 +1782,7 @@ impl Scene {
         let first = live.first_distance;
         let distance = if first > 0.0 { LOCATE_M.clamp(first * 0.02, first * 4.0) } else { LOCATE_M };
         let yaw = yaw.map(|yaw| nearest_turn(live.cam.yaw, yaw));
-        live.fly = Some(Fly { at, distance: Some(distance), yaw });
+        live.fly = Some(Fly { at, distance: Some(distance), yaw, pitch: None });
         true
     }
 }
@@ -2128,10 +2129,15 @@ impl Scene {
                 live.cam.yaw += (yaw - live.cam.yaw) * k;
                 left = left.max((live.cam.yaw - yaw).abs() * live.cam.distance);
             }
+            if let Some(pitch) = fly.pitch {
+                live.cam.pitch += (pitch - live.cam.pitch) * k;
+                left = left.max((live.cam.pitch - pitch).abs() * live.cam.distance);
+            }
             if left < FLY_DONE_M {
                 live.cam.target = to;
                 live.cam.distance = fly.distance.unwrap_or(live.cam.distance);
                 live.cam.yaw = fly.yaw.unwrap_or(live.cam.yaw);
+                live.cam.pitch = fly.pitch.unwrap_or(live.cam.pitch);
                 live.fly = None;
             }
         }

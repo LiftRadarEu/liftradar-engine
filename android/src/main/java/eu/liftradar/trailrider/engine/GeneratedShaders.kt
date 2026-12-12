@@ -879,6 +879,10 @@ float pisteMaskAt(vec2 uv_1) {
 
 void main() {
     LandOut in_ = LandOut(gl_FragCoord, _vs2fs_location0, _vs2fs_location1);
+    vec3 tint = vec3(0.0);
+    bool local = false;
+    int ring = 1;
+    int k = 0;
     vec2 slope = vec2(0.0);
     vec2 across = vec2(0.0);
     float strata = 0.0;
@@ -919,102 +923,164 @@ void main() {
     float _e137 = pisteMaskAt((_e4 + vec2(0.0, reach)));
     float _e141 = pisteMaskAt((_e4 - vec2(0.0, reach)));
     float outside = min(min(_e128, _e132), min(_e137, _e141));
-    float _e149 = u_real.pisteAccent;
-    float line = (((piste * (1.0 - outside)) * _e149) * 0.8);
+    vec4 _e146 = texture(t_picked, vec2(_e4));
+    vec2 mark = _e146.xy;
+    float full = (mark.x * max(piste, smoothstep(1.0, 6.0, metresPerPx)));
+    float faded = ((mark.y * (1.0 - mark.x)) * 0.7);
+    float _e166 = u_real.pisteAccent;
+    float line = ((((piste * (1.0 - outside)) * _e166) * 0.8) * (1.0 - faded));
     vec3 away = (vec3(1.0) - pisteColor);
     vec3 hue = (vec3(1.0) - ((away / vec3(max(max(max(away.x, away.y), away.z), 0.0001))) * 0.3));
     vec3 accent = pow(hue, vec3(8.8));
-    float _e177 = u_real.pisteFill;
-    float _e186 = u_real.pisteFill;
-    vec3 paler = mix(vec3(1.0), pow(hue, vec3((3.3 * max(_e177, 1.0)))), (piste * min(_e186, 1.0)));
-    vec4 _e193 = texture(t_picked, vec2(_e4));
-    vec3 wash = mix(paler, accent, (_e193.x * piste));
+    float _e197 = u_real.pisteFill;
+    float _e206 = u_real.pisteFill;
+    vec3 paler = mix(vec3(1.0), pow(hue, vec3((3.3 * max(_e197, 1.0)))), (piste * min(_e206, 1.0)));
+    tint = pisteColor;
+    if ((full > 0.0)) {
+        local = (piste < 0.9);
+    } else {
+        local = false;
+    }
+    bool _e219 = local;
+    if (_e219) {
+        int _e220 = gridN();
+        float _e226 = u_land.spacing;
+        float px = (metresPerPx / (float((_e220 - 1)) * _e226));
+        bool loop_init = true;
+        while(true) {
+            if (!loop_init) {
+                int _e274 = ring;
+                ring = (_e274 + 1);
+            }
+            loop_init = false;
+            int _e231 = ring;
+            if ((_e231 <= 3)) {
+            } else {
+                break;
+            }
+            {
+                k = 0;
+                bool loop_init_1 = true;
+                while(true) {
+                    if (!loop_init_1) {
+                        int _e271 = k;
+                        k = (_e271 + 1);
+                    }
+                    loop_init_1 = false;
+                    int _e236 = k;
+                    if ((_e236 < 8)) {
+                    } else {
+                        break;
+                    }
+                    {
+                        int _e239 = k;
+                        float a_1 = (float(_e239) * 0.7853982);
+                        int _e249 = ring;
+                        vec4 _e254 = textureLod(t_map, vec2((_e4 + ((vec2(cos(a_1), sin(a_1)) * px) * float(_e249)))), 0.0);
+                        vec3 c_1 = _e254.xyz;
+                        float _e262 = tint.x;
+                        float _e264 = tint.y;
+                        float _e267 = tint.z;
+                        if ((min(min(c_1.x, c_1.y), c_1.z) < min(min(_e262, _e264), _e267))) {
+                            tint = c_1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    vec3 _e278 = tint;
+    vec3 tintAway = (vec3(1.0) - _e278);
+    vec3 marked = pow((vec3(1.0) - ((tintAway / vec3(max(max(max(tintAway.x, tintAway.y), tintAway.z), 0.0001))) * 0.3)), vec3(8.8));
+    vec3 wash = mix(mix(paler, vec3(1.0), faded), marked, full);
     float ragged = smoothstep(0.25, 0.6, (lk.w + ((fbm - 0.5) * 0.35)));
     float afar = smoothstep(0.5, 3.0, metresPerPx);
-    float _e221 = u_real.forest;
-    float forest = ((((ragged * afar) * (1.0 - smoothstep(0.35, 0.6, steep))) * (1.0 - piste)) * _e221);
-    float _e237 = u_real.detailCells;
-    vec2 q = (mix(vec2((world_1.x / 1.2), (world_1.z / 6.0)), (world_1.xz / vec2(3.0)), rock) / vec2(_e237));
+    float _e325 = u_real.forest;
+    float forest = ((((ragged * afar) * (1.0 - smoothstep(0.35, 0.6, steep))) * (1.0 - piste)) * _e325);
+    float _e341 = u_real.detailCells;
+    vec2 q = (mix(vec2((world_1.x / 1.2), (world_1.z / 6.0)), (world_1.xz / vec2(3.0)), rock) / vec2(_e341));
     vec2 qx = dFdx(q);
     vec2 qy = dFdy(q);
     float near = (1.0 - smoothstep(1.5, 6.0, metresPerPx));
-    float _e249 = u_real.detail;
-    float _e253 = u_real.groomed;
-    float bump = ((_e249 * near) * mix((0.07 * (1.0 - (piste * min(_e253, 1.0)))), 0.9, rock));
+    float _e353 = u_real.detail;
+    float _e357 = u_real.groomed;
+    float bump = ((_e353 * near) * mix((0.07 * (1.0 - (piste * min(_e357, 1.0)))), 0.9, rock));
     if ((bump > 0.0)) {
-        vec4 _e271 = textureGrad(t_detail, vec2(q), qx, qy);
-        float _e278 = u_real.detailGain;
-        slope = (((_e271.yz - vec2(0.5)) / vec2(_e278)) * 0.8);
+        vec4 _e375 = textureGrad(t_detail, vec2(q), qx, qy);
+        float _e382 = u_real.detailGain;
+        slope = (((_e375.yz - vec2(0.5)) / vec2(_e382)) * 0.8);
     }
     if ((track.y > 0.0)) {
-        vec2 _e289 = grooveAcross(_e4);
-        across = _e289;
+        vec2 _e393 = grooveAcross(_e4);
+        across = _e393;
     }
-    float _e291 = slope.x;
-    float _e293 = slope.y;
-    float _e299 = across.x;
-    float _e301 = across.y;
-    vec3 nn = normalize(((n + (vec3(_e291, 0.0, _e293) * bump)) + (vec3(_e299, 0.0, _e301) * 2.0)));
-    float _e320 = u_real.detailCells;
-    vec2 sq = (vec2(((world_1.y / 2.5) + (fbm * 3.0)), (world_1.x / 300.0)) / vec2(_e320));
+    float _e395 = slope.x;
+    float _e397 = slope.y;
+    float _e403 = across.x;
+    float _e405 = across.y;
+    vec3 nn = normalize(((n + (vec3(_e395, 0.0, _e397) * bump)) + (vec3(_e403, 0.0, _e405) * 2.0)));
+    float _e424 = u_real.detailCells;
+    vec2 sq = (vec2(((world_1.y / 2.5) + (fbm * 3.0)), (world_1.x / 300.0)) / vec2(_e424));
     vec2 sx = dFdx(sq);
     vec2 sy = dFdy(sq);
     if ((rock > 0.0)) {
-        vec4 _e331 = textureGrad(t_detail, vec2(sq), sx, sy);
-        strata = _e331.x;
+        vec4 _e435 = textureGrad(t_detail, vec2(sq), sx, sy);
+        strata = _e435.x;
     }
-    float _e333 = strata;
-    float _e339 = u_real.detail;
-    vec3 rockAlbedo = mix(vec3(0.07, 0.062, 0.055), vec3(0.22, 0.2, 0.18), clamp((((_e333 * fbm) * 1.6) * _e339), 0.0, 1.0));
-    float _e357 = u_real.groomed;
-    vec3 snowAlbedo = (vec3(0.9, 0.92, 0.96) * ((1.0 + ((piste * 0.04) * _e357)) - (((1.0 - piste) * (fbm - 0.5)) * 0.06)));
+    float _e437 = strata;
+    float _e443 = u_real.detail;
+    vec3 rockAlbedo = mix(vec3(0.07, 0.062, 0.055), vec3(0.22, 0.2, 0.18), clamp((((_e437 * fbm) * 1.6) * _e443), 0.0, 1.0));
+    float _e461 = u_real.groomed;
+    vec3 snowAlbedo = (vec3(0.9, 0.92, 0.96) * ((1.0 + ((piste * 0.04) * _e461)) - (((1.0 - piste) * (fbm - 0.5)) * 0.06)));
     vec3 packed_ = (snowAlbedo * mix(1.0, 0.86, smoothstep(0.4, 0.7, track.x)));
     vec3 snowy = mix((packed_ * wash), accent, line);
     vec3 ground = mix(mix(snowy, (vec3(0.035, 0.055, 0.045) * (0.6 + (fbm * 0.8))), forest), rockAlbedo, rock);
     vec3 sun_1 = u_land.sunDir;
-    vec3 _e400 = u_land.sunColor;
-    float _e406 = u_real.sunStrength;
-    vec3 sunLin_1 = (pow(_e400, vec3(2.2)) * _e406);
+    vec3 _e504 = u_land.sunColor;
+    float _e510 = u_real.sunStrength;
+    vec3 sunLin_1 = (pow(_e504, vec3(2.2)) * _e510);
     float ndl = dot(nn, sun_1);
-    float _e411 = u_real.wrap;
-    float _e415 = u_real.wrap;
-    float wrapped_1 = clamp(((ndl + _e411) / (1.0 + _e415)), 0.0, 1.0);
+    float _e515 = u_real.wrap;
+    float _e519 = u_real.wrap;
+    float wrapped_1 = clamp(((ndl + _e515) / (1.0 + _e519)), 0.0, 1.0);
     float diffuse = mix(wrapped_1, max(ndl, 0.0), max(rock, forest));
-    float _e433 = u_real.aoStrength;
-    float ao = clamp((1.0 - (((1.0 - lk.x) * 1.8) * _e433)), 0.1, 1.0);
+    float _e537 = u_real.aoStrength;
+    float ao = clamp((1.0 - (((1.0 - lk.x) * 1.8) * _e537)), 0.1, 1.0);
     float daylight = (0.35 + (0.65 * smoothstep(-0.05, 0.4, sun_1.y)));
-    float _e450 = u_real.skyStrength;
-    vec3 skyLight = (vec3(0.3, 0.45, 0.8) * (((_e450 * daylight) * (0.55 + (0.45 * nn.y))) * ao));
+    float _e554 = u_real.skyStrength;
+    vec3 skyLight = (vec3(0.3, 0.45, 0.8) * (((_e554 * daylight) * (0.55 + (0.45 * nn.y))) * ao));
     rgb = (ground * ((sunLin_1 * (diffuse * sunlight)) + skyLight));
+    vec3 _e573 = rgb;
+    rgb = (_e573 + ((((marked * full) * (1.0 - rock)) * (1.0 - forest)) * 0.6));
     if ((metresPerPx < 1.2)) {
         vec2 cell_1 = floor((world_1.xz / vec2(0.6)));
-        float _e476 = whiteAt(cell_1);
-        float lucky = step(0.97, _e476);
+        float _e591 = whiteAt(cell_1);
+        float lucky = step(0.97, _e591);
         if ((lucky > 0.0)) {
-            vec3 _e483 = u_land.eye;
-            vec3 V = normalize((_e483 - world_1));
-            float _e490 = whiteAt((cell_1 + vec2(101.0, 37.0)));
-            float _e497 = whiteAt((cell_1 + vec2(53.0, 179.0)));
-            vec3 facet = normalize((n + (vec3((_e490 - 0.5), 0.3, (_e497 - 0.5)) * 0.7)));
+            vec3 _e598 = u_land.eye;
+            vec3 V = normalize((_e598 - world_1));
+            float _e605 = whiteAt((cell_1 + vec2(101.0, 37.0)));
+            float _e612 = whiteAt((cell_1 + vec2(53.0, 179.0)));
+            vec3 facet = normalize((n + (vec3((_e605 - 0.5), 0.3, (_e612 - 0.5)) * 0.7)));
             float glint = pow(max(dot(reflect((sun_1 * -1.0), facet), V), 0.0), 40.0);
             float snowOnly = ((1.0 - rock) * (1.0 - forest));
-            float _e530 = u_real.sparkle;
-            float sparkle = ((((((lucky * glint) * sunlight) * snowOnly) * (1.0 - smoothstep(0.3, 1.2, metresPerPx))) * _e530) * 4.0);
-            vec3 _e534 = rgb;
-            rgb = (_e534 + (sunLin_1 * sparkle));
+            float _e645 = u_real.sparkle;
+            float sparkle = ((((((lucky * glint) * sunlight) * snowOnly) * (1.0 - smoothstep(0.3, 1.2, metresPerPx))) * _e645) * 4.0);
+            vec3 _e649 = rgb;
+            rgb = (_e649 + (sunLin_1 * sparkle));
         }
     }
-    vec3 _e539 = u_land.eye;
-    vec3 toLand = (world_1 - _e539);
-    vec3 _e548 = skyColor(normalize(vec3(toLand.x, max(toLand.y, 0.0), toLand.z)));
-    float _e553 = u_land.fogFar;
-    float _e559 = u_real.haze;
-    float air = (1.0 - exp((((-(length(toLand)) / _e553) * 1.1) * _e559)));
+    vec3 _e654 = u_land.eye;
+    vec3 toLand = (world_1 - _e654);
+    vec3 _e663 = skyColor(normalize(vec3(toLand.x, max(toLand.y, 0.0), toLand.z)));
+    float _e668 = u_land.fogFar;
+    float _e674 = u_real.haze;
+    float air = (1.0 - exp((((-(length(toLand)) / _e668) * 1.1) * _e674)));
     float edgeOf = max(abs((_e4.x - 0.5)), abs((_e4.y - 0.5)));
     float fade = max((air * 0.9), smoothstep(0.41, 0.49, edgeOf));
-    vec3 _e579 = rgb;
-    vec4 _e583 = realToScreen(mix(_e579, (_e548 * 0.95), fade));
-    _fs2p_location0 = _e583;
+    vec3 _e694 = rgb;
+    vec4 _e703 = realToScreen(mix(_e694, (_e663 * 0.95), (fade * (1.0 - (full * 0.7)))));
+    _fs2p_location0 = _e703;
     return;
 }
 """
