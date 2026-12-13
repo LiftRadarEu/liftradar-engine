@@ -129,6 +129,23 @@ impl Leg {
     }
 }
 
+/// The phone on a lift (Network::on_lift).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnLift {
+    /// Its index in the network's lifts.
+    pub lift: usize,
+    /// How far up its line, 0 to 1 (on the flat).
+    pub f: f64,
+    /// Riding it down (a gondola's).
+    pub down: bool,
+    /// Its line's length on the flat, metres.
+    pub flat_m: f64,
+    /// Its ride, seconds, without the wait at its bottom.
+    pub ride_s: f64,
+    segment: usize,
+    t: f64,
+}
+
 /// A way to a lift: its legs, the first from the start, the last to the lift's bottom station.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
@@ -569,17 +586,43 @@ impl Network {
         if found.is_empty() { Err(RouteError::NoWay) } else { Ok(found) }
     }
 
-    /// The lift the phone at `p` is riding, as the rest of its ride from there: over its line (within
-    /// ON_LIFT_M, OFF_STATION_M from both its stations), and moving up it (`toward`, the way the phone
-    /// moves, when it does) or down a lift that carries people down; not moving, or no heading, on a
-    /// gondola's line nearer than any piste's, or a chair's or a drag's clearly nearer (UNDER_LIFT_M).
-    /// None when it's not on one (moving across, or down under a chair, it's skiing).
+    /// The lift the phone at `p` is riding, as the rest of its ride from there (`on_lift`).
     pub fn riding(&self, p: P3, toward: Option<[f64; 2]>) -> Option<Leg> {
+        let on = self.on_lift(p, toward)?;
+        let lift = &self.lifts[on.lift];
+        let (i, t) = (on.segment, on.t);
+        let at = lerp(lift.line[i], lift.line[i + 1], t);
+        let mut line: Vec<P3> = if on.down {
+            std::iter::once(at).chain(lift.line[..=i].iter().rev().copied()).collect()
+        } else {
+            std::iter::once(at).chain(lift.line[i + 1..].iter().copied()).collect()
+        };
+        line.dedup();
+        let left = if on.down { on.f } else { 1.0 - on.f };
+        let (ride, _) = ride_s(lift);
+        let climb = (lift.top[1] - lift.bottom[1]) * left;
+        Some(Leg {
+            what: LegWhat::Lift { lift: on.lift, down: on.down },
+            riding: true,
+            length_m: lift.length_m * left,
+            climb_m: if on.down { -climb } else { climb },
+            time_s: ride * left,
+            line,
+        })
+    }
+
+    /// Whether the phone at `p` is riding a lift, and where on it: over its line (within ON_LIFT_M,
+    /// OFF_STATION_M from both its stations), and moving up it (`toward`, the way the phone moves, when it
+    /// does) or down a lift that carries people down; not moving, or no heading, on a gondola's line nearer
+    /// than any piste's, or a chair's or a drag's clearly nearer (UNDER_LIFT_M). None when it's not on one
+    /// (moving across, or down under a chair, it's skiing). The nearest such lift.
+    pub fn on_lift(&self, p: P3, toward: Option<[f64; 2]>) -> Option<OnLift> {
         let toward = toward.and_then(|[x, z]| {
             let n = x.hypot(z);
             (n > 1e-9).then(|| [x / n, z / n])
         });
-        let mut best: Option<(f64, Leg)> = None;
+        let mut piste: Option<f64> = None;
+        let mut best: Option<(f64, OnLift)> = None;
         for (k, lift) in self.lifts.iter().enumerate() {
             if lift.line.len() < 2 || matches!(lift.kind, LiftKind::Carpet | LiftKind::Ropetow) {
                 continue;
@@ -595,11 +638,14 @@ impl Network {
                 }
                 at += seg;
             }
-            let Some((off, along_m, i, t)) = near else { continue };
+            let Some((off, along_m, segment, t)) = near else { continue };
             if off > ON_LIFT_M || along_m < OFF_STATION_M || at - along_m < OFF_STATION_M {
                 continue;
             }
-            let (a, b) = (lift.line[i], lift.line[i + 1]);
+            if best.as_ref().is_some_and(|(d, _)| *d <= off) {
+                continue;
+            }
+            let (a, b) = (lift.line[segment], lift.line[segment + 1]);
             let seg = flat(a, b).max(1e-9);
             let up = [(b[0] - a[0]) / seg, (b[2] - a[2]) / seg];
             let down = match toward {
@@ -614,7 +660,7 @@ impl Network {
                     }
                 }
                 None => {
-                    let piste = self.nearest_piste(p);
+                    let piste = *piste.get_or_insert_with(|| self.nearest_piste(p));
                     let margin = if rides_down(lift.kind) { 0.0 } else { UNDER_LIFT_M };
                     if piste < off + margin {
                         continue;
@@ -622,32 +668,9 @@ impl Network {
                     false
                 }
             };
-            if best.as_ref().is_some_and(|(d, _)| *d <= off) {
-                continue;
-            }
-            // The rest of the ride: from the point of its line nearest the phone to the station it goes to.
-            let on = lerp(a, b, t);
-            let line: Vec<P3> = if down {
-                std::iter::once(on).chain(lift.line[..=i].iter().rev().copied()).collect()
-            } else {
-                std::iter::once(on).chain(lift.line[i + 1..].iter().copied()).collect()
-            };
-            let mut line = line;
-            line.dedup();
-            let left = if down { along_m / at } else { 1.0 - along_m / at };
-            let (ride, _) = ride_s(lift);
-            let climb = (lift.top[1] - lift.bottom[1]) * left;
-            let leg = Leg {
-                what: LegWhat::Lift { lift: k, down },
-                riding: true,
-                length_m: lift.length_m * left,
-                climb_m: if down { -climb } else { climb },
-                time_s: ride * left,
-                line,
-            };
-            best = Some((off, leg));
+            best = Some((off, OnLift { lift: k, f: along_m / at, down, flat_m: at, ride_s: ride_s(lift).0, segment, t }));
         }
-        best.map(|(_, leg)| leg)
+        best.map(|(_, on)| on)
     }
 
     /// How far the nearest piste's line is from `p` (metres, on the flat), or infinity.

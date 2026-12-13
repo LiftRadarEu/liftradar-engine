@@ -422,7 +422,8 @@ final class MapLabelsView: UIView {
     private static let youBlue = UIColor(red: 0x1A / 255, green: 0x73 / 255, blue: 0xE8 / 255, alpha: 1)
 
     /// The phone's dot: blue on a white edge, in a pale blue ring as wide as its location may be off, as a map draws
-    /// it; faded behind a hill.
+    /// it; faded behind a hill. Where the scene draws the phone itself (its skier, or its cabin on a lift: `model`),
+    /// only the ring, and the dot faded behind a hill.
     private static func drawYou(_ you: YouOnScreen, in bounds: CGRect) {
         let c = CGPoint(x: CGFloat(you.x), y: CGFloat(you.y))
         let circle = { (radius: CGFloat) in UIBezierPath(ovalIn: CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius)) }
@@ -435,6 +436,7 @@ final class MapLabelsView: UIView {
             youBlue.withAlphaComponent(0.35 * alpha).setStroke()
             circle(ring).stroke()
         }
+        if you.model, !you.hidden { return }
         UIColor(white: 0, alpha: 0.25 * alpha).setFill()
         circle(dot + edge + 1).fill()
         UIColor(white: 1, alpha: alpha).setFill()

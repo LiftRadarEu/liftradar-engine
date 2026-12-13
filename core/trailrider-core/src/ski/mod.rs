@@ -20,7 +20,7 @@ pub use piste_run::{PisteRun, piste_run};
 pub use pistes::piste_colour;
 pub use resort::ResortFinding;
 pub use resort_view::{ResortPlace, ResortView, find_resort, outline_tiles, resort_view};
-pub use route::{Leg, LegWhat, NetLift, NetWay, Network, Route, RouteError, RouteKind, RouteOptions, RouteStart, SNAP_M};
+pub use route::{Leg, LegWhat, NetLift, NetWay, Network, OnLift, Route, RouteError, RouteKind, RouteOptions, RouteStart, SNAP_M};
 pub use types::{
     AreaResort, ColourMetres, DescentStretch, Descents, LiftFacts, LiftInfo, LiftKind, LiftRide, Piste, PisteColour, PisteInfo,
     PisteTunnel, RecognisedLift, Resort, ResortLift, SkiArea, SkiLift, SkiLiftOut, SkiRun,

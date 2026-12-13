@@ -140,8 +140,23 @@ const ROUTE_ELSEWHERE: u32 = 0xFF00_FF00;
 const WALK_UP_M: f64 = 2.0;
 
 impl ResortFrame {
+    /// A heading at a place (degrees clockwise from north, as the phones' locations give it) as a way over
+    /// the land, `x`, `z`, a unit; none off the land.
+    pub(super) fn toward(&self, lat: f64, lon: f64, heading_deg: f64) -> Option<[f64; 2]> {
+        if !heading_deg.is_finite() {
+            return None;
+        }
+        let [x, z] = self.on_land(lat, lon)?;
+        let (sin, cos) = heading_deg.to_radians().sin_cos();
+        let step = 1e-4;
+        let [ax, az] = self.on_land(lat + cos * step, lon + sin * step / lat.to_radians().cos().max(0.01))?;
+        let (dx, dz) = (ax - x, az - z);
+        let n = dx.hypot(dz);
+        (n > 1e-9).then(|| [dx / n, dz / n])
+    }
+
     /// The network of the resort's lifts and its pistes drawn as lines, made once.
-    fn network(&self) -> &(Network, Vec<usize>) {
+    pub(super) fn network(&self) -> &(Network, Vec<usize>) {
         self.network.get_or_init(|| {
             let lifts = self
                 .lift_lines
@@ -464,14 +479,8 @@ impl Scene {
             RouteFrom::Position { lat, lon, heading_deg } => {
                 let Some([x, z]) = r.on_land(lat, lon) else { return none(RouteProblem::OffTheLand) };
                 let at = [x, r.ground(x, z), z];
-                // The heading as a way over the land: where ~10 m ahead is, less where the phone is.
-                let ahead = heading_deg.filter(|h| h.is_finite()).and_then(|h| {
-                    let (sin, cos) = h.to_radians().sin_cos();
-                    let step = 1e-4;
-                    r.on_land(lat + cos * step, lon + sin * step / lat.to_radians().cos().max(0.01))
-                });
-                match ahead {
-                    Some([ax, az]) => RouteStart::Moving(at, [ax - x, az - z]),
+                match heading_deg.and_then(|h| r.toward(lat, lon, h)) {
+                    Some(toward) => RouteStart::Moving(at, toward),
                     None => RouteStart::At(at),
                 }
             }

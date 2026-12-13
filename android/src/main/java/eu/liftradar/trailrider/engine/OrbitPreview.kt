@@ -242,8 +242,9 @@ private fun StationMarks(labels: List<ScreenLabel>) {
 
 /**
  * The phone's dot where the core says it is (Frame's you), over the names: blue on a white edge, in a pale blue
- * ring as wide as its location may be off, as a map draws it; faded behind a hill. Nothing off the land or the
- * picture.
+ * ring as wide as its location may be off, as a map draws it; faded behind a hill. Where the scene draws the phone
+ * itself (its skier, or its cabin on a lift: `model`), only the ring, and the dot faded behind a hill. Nothing off the
+ * land or the picture.
  */
 @Composable
 private fun YouDot(you: YouOnScreen) {
@@ -258,6 +259,7 @@ private fun YouDot(you: YouOnScreen) {
             drawCircle(YOU_BLUE.copy(alpha = 0.15f * alpha), ring, c)
             drawCircle(YOU_BLUE.copy(alpha = 0.35f * alpha), ring, c, style = Stroke(1.dp.toPx()))
         }
+        if (you.model && !you.hidden) return@Canvas
         drawCircle(MARK_SHADE.copy(alpha = 0.25f * alpha), dot + edge + 1.dp.toPx(), c)
         drawCircle(Color.White.copy(alpha = alpha), dot + edge, c)
         drawCircle(YOU_BLUE.copy(alpha = alpha), dot, c)
