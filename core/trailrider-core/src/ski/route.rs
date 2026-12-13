@@ -8,6 +8,9 @@
 //! - **The lifts** go from their line's first point to its last, as the map has them, and a gondola,
 //!   an aerial tramway or a funicular also back down (they carry people down too). A closed one can be
 //!   left out.
+//! - **On a lift**: the phone over a lift's line between its stations, riding it (moving up it, or, with no
+//!   heading, a gondola's, or nearer its line than any piste's), starts the way with the rest of that ride,
+//!   then on from its top, not down the piste under it.
 //! - **Walks** join what the map leaves apart: a lift's station and the pistes round it, a piste's end
 //!   and the piste it runs into a few metres off. They cost dearly, more so uphill, so a way only takes
 //!   one where the map has a gap, never to climb a slope.
@@ -28,6 +31,8 @@ pub type P3 = [f64; 3];
 pub struct NetLift {
     pub bottom: P3,
     pub top: P3,
+    /// Its line on the ground, from `bottom` to `top` (two points at least; with its angle stations).
+    pub line: Vec<P3>,
     pub kind: LiftKind,
     /// Along its line, metres.
     pub length_m: f64,
@@ -73,8 +78,12 @@ pub enum RouteKind {
 /// Where a way starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RouteStart {
-    /// A point on the land (the phone's position), snapped to the pistes and stations within SNAP_M.
+    /// A point on the land (the phone's position), snapped to the pistes and stations within SNAP_M; or,
+    /// riding a lift, on from its top (`Network::riding`).
     At(P3),
+    /// The same, the phone moving that way (`x`, `z` on the flat, any length): riding a lift only up it
+    /// (or down a gondola), never when it goes down the land under a chair.
+    Moving(P3, [f64; 2]),
     /// The top station of a lift (its index in the network's lifts).
     LiftTop(usize),
 }
@@ -105,6 +114,8 @@ pub enum LegWhat {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leg {
     pub what: LegWhat,
+    /// A lift the phone is on already: the rest of its ride, from where it is (the way's first leg).
+    pub riding: bool,
     pub length_m: f64,
     pub climb_m: f64,
     pub time_s: f64,
@@ -150,6 +161,16 @@ const SHORT_WALK_M: f64 = 50.0;
 const SAME_CUT_M: f64 = 3.0;
 /// "Fewer lifts": each lift costs this many seconds more.
 const LIFT_PENALTY_S: f64 = 900.0;
+/// The phone this near a lift's line (metres, on the flat) may be riding it: a phone's fix is good to
+/// ten or twenty metres.
+const ON_LIFT_M: f64 = 30.0;
+/// ... and this far from both its stations along it: by one, it's queueing or getting off.
+const OFF_STATION_M: f64 = 40.0;
+/// With no heading, a chair or a drag is ridden only when its line is this much nearer than any piste's
+/// (pistes often run under them); a gondola's when it's nearer at all.
+const UNDER_LIFT_M: f64 = 15.0;
+/// Moving within this angle of a lift's line (cosine: 40 degrees), along it.
+const ALONG_LIFT: f64 = 0.766;
 
 /// Metres a second down a piste of each colour, stops included.
 fn ski_speed(colour: PisteColour) -> f64 {
@@ -185,6 +206,12 @@ fn lift_pace(kind: LiftKind) -> (f64, f64) {
         LiftKind::Ropetow => (2.5, 30.0),
         LiftKind::Carpet => (1.0, 30.0),
     }
+}
+
+/// A lift's ride, seconds, and the wait at its bottom.
+fn ride_s(lift: &NetLift) -> (f64, f64) {
+    let (speed, wait) = lift_pace(lift.kind);
+    (lift.duration_s.filter(|&s| s > 0.0).unwrap_or(lift.length_m / speed), wait)
 }
 
 /// Whether a lift carries people down too.
@@ -430,8 +457,8 @@ impl Network {
             nodes.push(lift.bottom);
             nodes.push(lift.top);
             stations.push((bottom, top));
-            let (speed, wait) = lift_pace(lift.kind);
-            let ride = lift.duration_s.filter(|&s| s > 0.0).unwrap_or(lift.length_m / speed) + wait;
+            let (ride, wait) = ride_s(lift);
+            let ride = ride + wait;
             let climb = lift.top[1] - lift.bottom[1];
             let up = |from, to, down| Edge {
                 from,
@@ -495,10 +522,22 @@ impl Network {
     /// again for another kind is left out), the quickest first.
     pub fn routes(&self, start: RouteStart, to: usize, options: RouteOptions) -> Result<Vec<Route>, RouteError> {
         let &(goal, _) = self.stations.get(to).ok_or(RouteError::NoSuchLift)?;
-        // The start: a lift's top, or a node of its own joined to what's near the point.
-        let (from, extra) = match start {
-            RouteStart::LiftTop(k) => (self.stations.get(k).ok_or(RouteError::NoSuchLift)?.1, Vec::new()),
-            RouteStart::At(p) => {
+        // On a lift: the rest of its ride first, then on from the station it comes to.
+        let ride = match start {
+            RouteStart::At(p) => self.riding(p, None),
+            RouteStart::Moving(p, toward) => self.riding(p, Some(toward)),
+            RouteStart::LiftTop(_) => None,
+        };
+        // The start: a lift's top (or the end of the ride the phone is on), or a node of its own joined to
+        // what's near the point.
+        let (from, extra) = match (start, &ride) {
+            (_, Some(ride)) => {
+                let LegWhat::Lift { lift, down } = ride.what else { unreachable!("a ride is a lift's") };
+                let (bottom, top) = self.stations[lift];
+                (if down { bottom } else { top }, Vec::new())
+            }
+            (RouteStart::LiftTop(k), None) => (self.stations.get(k).ok_or(RouteError::NoSuchLift)?.1, Vec::new()),
+            (RouteStart::At(p) | RouteStart::Moving(p, _), None) => {
                 let extra = self.snap(p);
                 if extra.is_empty() {
                     return Err(RouteError::NotOnSlopes);
@@ -510,7 +549,10 @@ impl Network {
         let mut seen: HashSet<Vec<(u8, usize)>> = HashSet::new();
         for kind in [RouteKind::Quickest, RouteKind::FewerLifts, RouteKind::Easiest] {
             let Some(path) = self.search(from, goal, &extra, |e| self.cost(e, kind, options)) else { continue };
-            let legs = self.legs(&path, &extra);
+            let mut legs = self.legs(&path, &extra);
+            if let Some(ride) = &ride {
+                legs.insert(0, ride.clone());
+            }
             let signature: Vec<(u8, usize)> = legs
                 .iter()
                 .flat_map(|leg| match &leg.what {
@@ -525,6 +567,92 @@ impl Network {
             }
         }
         if found.is_empty() { Err(RouteError::NoWay) } else { Ok(found) }
+    }
+
+    /// The lift the phone at `p` is riding, as the rest of its ride from there: over its line (within
+    /// ON_LIFT_M, OFF_STATION_M from both its stations), and moving up it (`toward`, the way the phone
+    /// moves, when it does) or down a lift that carries people down; not moving, or no heading, on a
+    /// gondola's line nearer than any piste's, or a chair's or a drag's clearly nearer (UNDER_LIFT_M).
+    /// None when it's not on one (moving across, or down under a chair, it's skiing).
+    pub fn riding(&self, p: P3, toward: Option<[f64; 2]>) -> Option<Leg> {
+        let toward = toward.and_then(|[x, z]| {
+            let n = x.hypot(z);
+            (n > 1e-9).then(|| [x / n, z / n])
+        });
+        let mut best: Option<(f64, Leg)> = None;
+        for (k, lift) in self.lifts.iter().enumerate() {
+            if lift.line.len() < 2 || matches!(lift.kind, LiftKind::Carpet | LiftKind::Ropetow) {
+                continue;
+            }
+            // The nearest point of its line, and how far along it (on the flat).
+            let mut at = 0.0;
+            let mut near: Option<(f64, f64, usize, f64)> = None; // off, along, segment, t
+            for (i, w) in lift.line.windows(2).enumerate() {
+                let seg = flat(w[0], w[1]);
+                let (t, d) = nearest_on(w[0], w[1], p);
+                if near.is_none_or(|n| d < n.0) {
+                    near = Some((d, at + t * seg, i, t));
+                }
+                at += seg;
+            }
+            let Some((off, along_m, i, t)) = near else { continue };
+            if off > ON_LIFT_M || along_m < OFF_STATION_M || at - along_m < OFF_STATION_M {
+                continue;
+            }
+            let (a, b) = (lift.line[i], lift.line[i + 1]);
+            let seg = flat(a, b).max(1e-9);
+            let up = [(b[0] - a[0]) / seg, (b[2] - a[2]) / seg];
+            let down = match toward {
+                Some(dir) => {
+                    let along = dir[0] * up[0] + dir[1] * up[1];
+                    if along >= ALONG_LIFT {
+                        false
+                    } else if along <= -ALONG_LIFT && rides_down(lift.kind) {
+                        true
+                    } else {
+                        continue;
+                    }
+                }
+                None => {
+                    let piste = self.nearest_piste(p);
+                    let margin = if rides_down(lift.kind) { 0.0 } else { UNDER_LIFT_M };
+                    if piste < off + margin {
+                        continue;
+                    }
+                    false
+                }
+            };
+            if best.as_ref().is_some_and(|(d, _)| *d <= off) {
+                continue;
+            }
+            // The rest of the ride: from the point of its line nearest the phone to the station it goes to.
+            let on = lerp(a, b, t);
+            let line: Vec<P3> = if down {
+                std::iter::once(on).chain(lift.line[..=i].iter().rev().copied()).collect()
+            } else {
+                std::iter::once(on).chain(lift.line[i + 1..].iter().copied()).collect()
+            };
+            let mut line = line;
+            line.dedup();
+            let left = if down { along_m / at } else { 1.0 - along_m / at };
+            let (ride, _) = ride_s(lift);
+            let climb = (lift.top[1] - lift.bottom[1]) * left;
+            let leg = Leg {
+                what: LegWhat::Lift { lift: k, down },
+                riding: true,
+                length_m: lift.length_m * left,
+                climb_m: if down { -climb } else { climb },
+                time_s: ride * left,
+                line,
+            };
+            best = Some((off, leg));
+        }
+        best.map(|(_, leg)| leg)
+    }
+
+    /// How far the nearest piste's line is from `p` (metres, on the flat), or infinity.
+    fn nearest_piste(&self, p: P3) -> f64 {
+        self.ways.iter().flat_map(|w| w.line.windows(2)).map(|w| nearest_on(w[0], w[1], p).1).fold(f64::INFINITY, f64::min)
     }
 
     /// The edges from a point on the land into the network: on foot to every node within SNAP_M, and
@@ -677,7 +805,7 @@ impl Network {
                 last.time_s += e.time_s;
                 last.line.extend(e.line.iter().skip(1).copied());
             } else {
-                legs.push(Leg { what, length_m: e.length_m, climb_m: e.climb_m, time_s: e.time_s, line: e.line.clone() });
+                legs.push(Leg { what, riding: false, length_m: e.length_m, climb_m: e.climb_m, time_s: e.time_s, line: e.line.clone() });
             }
         }
         // A short walk is part of the leg before it (the first, of the one after it).
@@ -777,7 +905,7 @@ mod tests {
 
     fn lift(bottom: (f64, f64), top: (f64, f64), kind: LiftKind, open: Option<bool>) -> NetLift {
         let (b, t) = (ground(bottom.0, bottom.1), ground(top.0, top.1));
-        NetLift { bottom: b, top: t, kind, length_m: flat(b, t).hypot(t[1] - b[1]), duration_s: None, open }
+        NetLift { bottom: b, top: t, line: vec![b, t], kind, length_m: flat(b, t).hypot(t[1] - b[1]), duration_s: None, open }
     }
 
     /// Two chairs side by side up the slope, A at x 0 and B at x 1000, each with a piste down it; a red
@@ -903,6 +1031,42 @@ mod tests {
         assert_eq!(ridden(&far[0]), ["piste [0]", "walk"]);
     }
 
+    /// Over a lift's line, riding it: the way starts with the rest of the ride, then on from its top; not
+    /// when the phone moves down the piste under a chair, or stands by it.
+    #[test]
+    fn riding_a_lift_carries_on_up_it() {
+        let net = resort();
+        // Halfway up chair A (its bottom south, at z 2000), moving up it (north, z falling).
+        let on_a = ground(5.0, 1000.0);
+        let routes = net.routes(RouteStart::Moving(on_a, [0.0, -1.0]), 1, RouteOptions::default()).expect("a way");
+        assert_eq!(ridden(&routes[0]), ["lift 0", "piste [0]", "piste [2]"], "up A, then as from its top");
+        let ride = &routes[0].legs[0];
+        assert!(ride.riding && !routes[0].legs[1].riding);
+        assert!(flat(ride.line[0], on_a) <= 5.0 && flat(*ride.line.last().unwrap(), ground(0.0, 0.0)) < 1.0, "{:?}", ride.line);
+        let (full, _) = ride_s(&net.lifts()[0]);
+        assert!((ride.time_s - full / 2.0).abs() < full * 0.05, "half the ride left: {} of {full}", ride.time_s);
+        // Moving down, or standing on the piste beside it: skiing.
+        for start in [RouteStart::Moving(on_a, [0.0, 1.0]), RouteStart::At(on_a), RouteStart::Moving(on_a, [1.0, 0.0])] {
+            let routes = net.routes(start, 0, RouteOptions::default()).expect("down A");
+            assert!(!routes[0].legs[0].riding, "{start:?}: {:?}", ridden(&routes[0]));
+        }
+        // By a station: getting on or off, not riding.
+        assert!(net.riding(ground(0.0, 1980.0), Some([0.0, -1.0])).is_none());
+        assert!(net.riding(ground(0.0, 20.0), Some([0.0, -1.0])).is_none());
+        // Over the gondola's line, no piste near: riding it, with no heading too; moving down, down it.
+        let on_gondola = ground(2010.0, 1000.0);
+        let up = net.riding(on_gondola, None).expect("on the gondola");
+        assert_eq!(up.what, LegWhat::Lift { lift: 2, down: false });
+        let down = net.riding(on_gondola, Some([0.0, 1.0])).expect("down in it");
+        assert_eq!(down.what, LegWhat::Lift { lift: 2, down: true });
+        assert!(down.climb_m < 0.0 && up.climb_m > 0.0);
+        let anyway = RouteOptions { hardest: PisteColour::Black, avoid_closed: false };
+        let routes = net.routes(RouteStart::At(on_gondola), 2, anyway).expect("up, and down again");
+        assert_eq!(ridden(&routes[0]), ["lift 2", "down lift 2"]);
+        // Off every line.
+        assert!(net.riding(ground(500.0, 1000.0), None).is_none());
+    }
+
     /// Down to a piste across the snow is skied, quicker than on foot; on the flat or up, walked.
     #[test]
     fn skied_across_the_snow() {
@@ -911,7 +1075,7 @@ mod tests {
         assert!(!skied_across(100.0, 5.0));
         let (top, below, level) = ([0.0, 100.0, 0.0], [0.0, 90.0, 100.0], [0.0, 100.0, 100.0]);
         assert!(walk_s(top, below) < walk_s(top, level) / 2.0);
-        let leg = Leg { what: LegWhat::Walk, length_m: 100.0, climb_m: -10.0, time_s: 0.0, line: vec![top, below] };
+        let leg = Leg { what: LegWhat::Walk, riding: false, length_m: 100.0, climb_m: -10.0, time_s: 0.0, line: vec![top, below] };
         assert!(leg.skied_across());
         assert!(!Leg { what: LegWhat::Piste { ways: vec![0] }, ..leg }.skied_across());
     }

@@ -926,7 +926,7 @@ void main() {
     vec4 _e146 = texture(t_picked, vec2(_e4));
     vec2 mark = _e146.xy;
     float full = (mark.x * max(piste, smoothstep(1.0, 6.0, metresPerPx)));
-    float faded = ((mark.y * (1.0 - mark.x)) * 0.7);
+    float faded = ((mark.y * (1.0 - mark.x)) * 0.35);
     float _e166 = u_real.pisteAccent;
     float line = ((((piste * (1.0 - outside)) * _e166) * 0.8) * (1.0 - faded));
     vec3 away = (vec3(1.0) - pisteColor);

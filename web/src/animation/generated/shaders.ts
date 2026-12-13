@@ -540,8 +540,9 @@ fn heightAt(x: f32, z: f32) -> f32 {
 const SKY = SHADING_SKY;
 const FANTASY_SKY = FANTASY_MAP_SKY;
 const PAPER_SHADE = FANTASY_MAP_SHADE / FANTASY_MAP_PAPER; // what paper turns to in shadow, as a tint
-// While a way is shown, the other pistes' colour faded by this much, and the marked one's glow.
-const ROUTE_FADE = 0.7;
+// While a way is shown, the other pistes' colour faded by this much (about a third: still seen, to choose
+// another way by), and the marked one's glow.
+const ROUTE_FADE = 0.35;
 const ROUTE_GLOW = 0.6;
 const ROUTE_CLEAR = 0.7;
 

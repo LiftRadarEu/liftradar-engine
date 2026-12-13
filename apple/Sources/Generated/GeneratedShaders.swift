@@ -852,7 +852,7 @@ fragment realSnowFragmentOutput realSnowFragment(
     metal::float4 _e146 = picked.sample(linearClamp, _e4);
     metal::float2 mark = _e146.xy;
     float full = mark.x * metal::max(piste_2, metal::smoothstep(1.0, 6.0, metresPerPx));
-    float faded = (mark.y * (1.0 - mark.x)) * 0.7;
+    float faded = (mark.y * (1.0 - mark.x)) * 0.35;
     float _e166 = real.pisteAccent;
     float line = (((piste_2 * (1.0 - outside)) * _e166) * 0.8) * (1.0 - faded);
     metal::float3 away = metal::float3(1.0) - pisteColor;
