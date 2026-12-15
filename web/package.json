@@ -30,7 +30,7 @@
     "unplugin-typegpu": "0.12.5",
     "vite": "^7.3.7",
     "vite-plugin-wasm": "3.6.0",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "typegpu": "0.12.7"
