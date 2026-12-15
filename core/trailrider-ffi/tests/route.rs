@@ -286,14 +286,20 @@ fn a_resorts_land_from_the_tiles_its_grid_needs() {
     assert!((4..=16).contains(&wanted.len()), "{} tiles", wanted.len());
 }
 
-/// The phone's own cabin among a frame's chairs: the one drawn larger (its size, the 7th float), where.
+/// The phone's own cabin among a frame's chairs: the one painted in the phone's blue (its status, the 8th float,
+/// 20: models.wgsl), and drawn larger (its size, the 7th), where. The only one either way.
 fn your_cabin(scene: &Scene) -> Option<[f32; 3]> {
     let frame = scene.frame(1.0 / 60.0, 400.0, 800.0);
-    frame
+    let chairs: Vec<Vec<f32>> = frame
         .chairs
         .iter()
         .flat_map(|layer| floats(&layer.instances).as_chunks::<8>().0.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
-        .find_map(|c| (c[6] > 1.0).then_some([c[0], c[1], c[2]]))
+        .collect();
+    let blue: Vec<&Vec<f32>> = chairs.iter().filter(|c| c[7] == 20.0).collect();
+    let larger: Vec<&Vec<f32>> = chairs.iter().filter(|c| c[6] > 1.0).collect();
+    assert_eq!(blue, larger, "the phone's cabin alone painted blue and larger");
+    assert!(blue.len() <= 1, "{} cabins of the phone's", blue.len());
+    blue.first().map(|c| [c[0], c[1], c[2]])
 }
 
 #[test]

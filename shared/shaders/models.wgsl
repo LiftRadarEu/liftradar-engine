@@ -6,7 +6,8 @@
 // A vertex is 4 vec4 (attributes 0 to 3): position + stretch, normal + bone, r g b + tint, outline
 // direction. A model's instance (4, 5): position + yaw, pitch + stretch + size + status (a lift station's:
 // 0 none, 1 open, 2 closed, 3 in preparation (open's green, pulsing paler by `seconds`), painting its tinted parts,
-// the canopy, in the 2D map's colours; 10 more for a station's
+// the canopy, in the 2D map's colours; 20 the phone's own cabin or chair, all of it in the phone's blue, pulsing
+// paler, keeping its colour in the shade; 10 more for a station's
 // status ball, its size its radius and its stretch how many CSS pixels across it is at least, grown round its
 // origin from afar: it has no stretching vertices; its pitch the metres a pixel closer than which it shrinks away,
 // gone at STATUS_BALL_GONE of that, where the roofs show the status). A figure's: position
@@ -72,7 +73,10 @@ fn meshVertex(vertex: Vertex, @location(4) one: vec4f, @location(5) two: vec4f) 
   var status = two.w;
   var pitch = two.x;
   var glow = 0.0;
-  if (status > 9.5) {
+  let yours = status > 19.5;
+  if (yours) {
+    status = 0.0;
+  } else if (status > 9.5) {
     glow = STATUS_BALL_GLOW;
     status -= 10.0;
     pitch = 0.0;
@@ -90,8 +94,20 @@ fn meshVertex(vertex: Vertex, @location(4) one: vec4f, @location(5) two: vec4f) 
   out.normal = turn(vertex.normal.xyz, one.w, two.x);
   out.color = stationPaint(vertex.paint, status);
   out.glow = glow;
+  if (yours) {
+    let pale = 0.5 + 0.5 * sin(model.seconds * 6.2831853 / YOURS_PULSE_S);
+    out.color = mix(mix(vertex.paint.xyz, LIFT_YOURS, YOURS_TINT), vec3f(1.0), YOURS_PALE * pale);
+    out.glow = YOURS_GLOW;
+  }
   return out;
 }
+
+/// The phone's own cabin or chair: how much of the phone's blue it takes (the rest its own colours, for its shape),
+/// how long it takes to go paler and back, how much paler, and how much of its colour it keeps in the shade.
+const YOURS_TINT = 0.8;
+const YOURS_PULSE_S = 1.6;
+const YOURS_PALE = 0.35;
+const YOURS_GLOW = 0.6;
 
 /// How much of its colour a station's status ball keeps where it's in the shade, and how far in (as much of its
 /// pitch's metres a pixel) it's gone.

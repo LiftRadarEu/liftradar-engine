@@ -245,6 +245,7 @@ enum Look {
         static let cable: Color = Color(hex: 0x3F4046)
         static let stationOpen: Color = Color(hex: 0x15803D)
         static let stationClosed: Color = Color(hex: 0xB91C1C)
+        static let yours: Color = Color(hex: 0x1A73E8)
     }
     enum Models {
         static let snow: Color = Color(hex: 0xFAFCFF)

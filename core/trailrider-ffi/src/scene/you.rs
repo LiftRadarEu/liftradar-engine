@@ -21,7 +21,7 @@ const AHEAD_S: f64 = 6.0;
 const EASE_S: f64 = 0.6;
 /// The phone's cabin or chair at least this many pixels tall on the picture; its skier at least this
 /// tall (the figures' shader grows it, models.wgsl).
-const CABIN_PX: f64 = 34.0;
+const CABIN_PX: f64 = 42.0;
 const SKIER_PX: f32 = 40.0;
 /// ... the cabin no more than this many times its size.
 const CABIN_MOST: f64 = 80.0;

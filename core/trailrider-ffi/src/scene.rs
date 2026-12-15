@@ -526,6 +526,9 @@ fn instance(at: [f64; 3], yaw: f64, pitch: f64, stretch: f64, size: f64) -> [f32
     [at[0] as f32, at[1] as f32, at[2] as f32, yaw as f32, pitch as f32, stretch as f32, size as f32, 0.0]
 }
 
+/// The status models.wgsl reads on the phone's own cabin or chair: painted in the phone's blue, pulsing.
+const YOURS_STATUS: f32 = 20.0;
+
 /// A station's instance, its lift's status last (models.wgsl paints its canopy in it).
 fn station_instance(station: &Station) -> [f32; 8] {
     let mut out = instance(station.at, station.yaw, station.pitch.unwrap_or(0.0), 0.0, 1.0);
@@ -2176,7 +2179,11 @@ impl Scene {
             } else {
                 1.0
             };
-            chairs.entry(mesh).or_default().extend(instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size));
+            let mut one = instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size);
+            if chair.yours {
+                one[7] = YOURS_STATUS; // painted in the phone's blue, pulsing (models.wgsl)
+            }
+            chairs.entry(mesh).or_default().extend(one);
         }
         let (mut figures, mut bones) = (Vec::new(), Vec::new());
         if let Some(st) = live.you_state.as_ref().filter(|st| !you::riding(st)) {
