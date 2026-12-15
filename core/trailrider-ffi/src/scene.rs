@@ -2173,13 +2173,16 @@ impl Scene {
         for chair in live.lifts.place_chairs(t, 0, t, true, dt) {
             let kit = lift_look(chair.kind, chair.variant, self.world);
             let mesh = if chair.occupied { kit.ridden_chair } else { kit.chair };
+            let mut at = chair.at;
             let size = if chair.yours {
                 in_cabin = true;
-                you::cabin_size(mesh, chair.at, &live.cam, self.px_m, h)
+                let size = you::cabin_size(mesh, chair.at, &live.cam, self.px_m, h);
+                at[1] += you::cabin_raise(mesh, size, self.px_m);
+                size
             } else {
                 1.0
             };
-            let mut one = instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size);
+            let mut one = instance(at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size);
             if chair.yours {
                 one[7] = YOURS_STATUS; // painted in the phone's blue, pulsing (models.wgsl)
             }
