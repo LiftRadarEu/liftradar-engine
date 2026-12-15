@@ -21,10 +21,12 @@ const AHEAD_S: f64 = 6.0;
 const EASE_S: f64 = 0.6;
 /// The phone's cabin or chair at least this many pixels tall on the picture; its skier at least this
 /// tall (the figures' shader grows it, models.wgsl).
-const CABIN_PX: f64 = 34.0;
+const CABIN_PX: f64 = 42.0;
 const SKIER_PX: f32 = 40.0;
 /// ... the cabin no more than this many times its size.
 const CABIN_MOST: f64 = 80.0;
+/// ... and raised by this much of its drawn height, above the lift's other cabins and chairs.
+const CABIN_RAISE: f64 = 0.4;
 
 /// The phone on a lift: its index among the resort's lifts, how far up it at the fix (0 to 1), its pace
 /// (f a second; negative going down), and whether it goes down.
@@ -152,6 +154,12 @@ pub(super) fn cabin_size(mesh: &str, at: [f64; 3], view: &trailrider_core::camer
     let metres_per_px = far * 2.0 * (FOVY / 2.0).tan() / h.max(1.0);
     let tall_px = mesh_height(mesh) * unit / metres_per_px.max(1e-9);
     (CABIN_PX / tall_px.max(1e-9)).clamp(1.0, CABIN_MOST)
+}
+
+/// How many metres the phone's cabin or chair `mesh`, drawn `size` times its size, is raised (CABIN_RAISE),
+/// so that it rides higher than the lift's others.
+pub(super) fn cabin_raise(mesh: &str, size: f64, unit: f64) -> f64 {
+    mesh_height(mesh) * unit * size * CABIN_RAISE
 }
 
 /// The phone's skier: its instance (`x, y, z, yaw, r, g, b`, and how many pixels tall it is at least) and

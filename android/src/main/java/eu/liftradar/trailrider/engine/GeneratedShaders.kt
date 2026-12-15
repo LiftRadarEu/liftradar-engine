@@ -2069,43 +2069,55 @@ void main() {
     status = two.w;
     pitch = two.x;
     float _e12 = status;
-    if ((_e12 > 9.5)) {
-        glow = 0.85;
+    bool yours = (_e12 > 19.5);
+    if (yours) {
+        status = 0.0;
+    } else {
         float _e16 = status;
-        status = (_e16 - 10.0);
-        pitch = 0.0;
-        mat4x4 _e22 = u_model.viewProj;
-        vec4 c = (_e22 * vec4(one.xyz, 1.0));
-        float _e29 = u_model.unit;
-        float _e32 = u_model.viewPxY;
-        float _e36 = u_model.pxPerUnitDepth;
-        float pxPerUnit = (((_e29 * _e32) * _e36) / max(c.w, 0.0001));
-        float _e44 = u_model.unit;
-        float metresPerPx = (_e44 / max(pxPerUnit, 0.0001));
-        float away = smoothstep((two.x * 0.8), two.x, metresPerPx);
-        size = ((two.z * max(1.0, (two.y / ((2.0 * two.z) * pxPerUnit)))) * away);
+        if ((_e16 > 9.5)) {
+            glow = 0.85;
+            float _e20 = status;
+            status = (_e20 - 10.0);
+            pitch = 0.0;
+            mat4x4 _e26 = u_model.viewProj;
+            vec4 c = (_e26 * vec4(one.xyz, 1.0));
+            float _e33 = u_model.unit;
+            float _e36 = u_model.viewPxY;
+            float _e40 = u_model.pxPerUnitDepth;
+            float pxPerUnit = (((_e33 * _e36) * _e40) / max(c.w, 0.0001));
+            float _e48 = u_model.unit;
+            float metresPerPx = (_e48 / max(pxPerUnit, 0.0001));
+            float away = smoothstep((two.x * 0.8), two.x, metresPerPx);
+            size = ((two.z * max(1.0, (two.y / ((2.0 * two.z) * pxPerUnit)))) * away);
+        }
     }
-    float _e76 = u_model.grow;
-    float _e79 = size;
-    vec3 local_1 = ((vec3(p.x, (p.y - (p.w * two.y)), p.z) + (vertex.outward.xyz * _e76)) * _e79);
-    float _e83 = pitch;
-    vec3 _e84 = turn(local_1, one.w, _e83);
-    float _e87 = u_model.unit;
-    vec3 world = (one.xyz + (_e84 * _e87));
-    mat4x4 _e94 = u_model.viewProj;
-    out_.pos = (_e94 * vec4(world, 1.0));
-    vec3 _e103 = turn(vertex.normal.xyz, one.w, two.x);
-    out_.normal = _e103;
-    float _e106 = status;
-    vec3 _e107 = stationPaint(vertex.paint, _e106);
-    out_.color = _e107;
-    float _e109 = glow;
-    out_.glow = _e109;
-    ModelOut _e110 = out_;
-    gl_Position = _e110.pos;
-    _vs2fs_location0 = _e110.normal;
-    _vs2fs_location1 = _e110.color;
-    _vs2fs_location2 = _e110.glow;
+    float _e80 = u_model.grow;
+    float _e83 = size;
+    vec3 local_1 = ((vec3(p.x, (p.y - (p.w * two.y)), p.z) + (vertex.outward.xyz * _e80)) * _e83);
+    float _e87 = pitch;
+    vec3 _e88 = turn(local_1, one.w, _e87);
+    float _e91 = u_model.unit;
+    vec3 world = (one.xyz + (_e88 * _e91));
+    mat4x4 _e98 = u_model.viewProj;
+    out_.pos = (_e98 * vec4(world, 1.0));
+    vec3 _e107 = turn(vertex.normal.xyz, one.w, two.x);
+    out_.normal = _e107;
+    float _e110 = status;
+    vec3 _e111 = stationPaint(vertex.paint, _e110);
+    out_.color = _e111;
+    float _e113 = glow;
+    out_.glow = _e113;
+    if (yours) {
+        float _e116 = u_model.seconds;
+        float pale_1 = (0.5 + (0.5 * sin(((_e116 * 6.2831855) / 1.6))));
+        out_.color = mix(mix(vertex.paint.xyz, vec3(0.101960786, 0.4509804, 0.9098039), 0.8), vec3(1.0), (0.35 * pale_1));
+        out_.glow = 0.6;
+    }
+    ModelOut _e142 = out_;
+    gl_Position = _e142.pos;
+    _vs2fs_location0 = _e142.normal;
+    _vs2fs_location1 = _e142.color;
+    _vs2fs_location2 = _e142.glow;
     return;
 }
 """

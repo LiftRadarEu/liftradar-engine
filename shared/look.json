@@ -239,7 +239,8 @@
   "lift": {
     "cable": "#3f4046",
     "stationOpen": "#15803d",
-    "stationClosed": "#b91c1c"
+    "stationClosed": "#b91c1c",
+    "yours": "#1a73e8"
   },
   "models": {
     "snow": "#fafcff",

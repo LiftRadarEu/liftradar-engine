@@ -247,6 +247,7 @@ object Look {
         val cable = Color(0xFF3F4046)
         val stationOpen = Color(0xFF15803D)
         val stationClosed = Color(0xFFB91C1C)
+        val yours = Color(0xFF1A73E8)
     }
     object Models {
         val snow = Color(0xFFFAFCFF)
