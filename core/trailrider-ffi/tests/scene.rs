@@ -453,7 +453,7 @@ fn where_the_phone_is_on_a_resorts_picture() {
     assert!(scene.frame(0.016, 400.0, 800.0).you.is_none(), "none till the phone says where it is");
 
     // Hintertux's glacier lifts' valley station, on the land.
-    scene.set_you(Some(You { lat: 47.0985, lon: 11.6845, accuracy_m: 20.0 }));
+    scene.set_you(Some(You { lat: 47.0985, lon: 11.6845, accuracy_m: 20.0, heading_deg: None, speed_ms: None }));
     let you = scene.frame(0.016, 400.0, 800.0).you.expect("said where it is");
     assert!(you.on_land);
     assert!(you.radius > 0.0, "a ring for how far off it may be: {you:?}");
@@ -472,7 +472,7 @@ fn where_the_phone_is_on_a_resorts_picture() {
 
     // Vienna is far off the land: nothing to look at, and no dot.
     assert!(!scene.orbit_look_at(48.2082, 16.3738));
-    scene.set_you(Some(You { lat: 48.2082, lon: 16.3738, accuracy_m: 20.0 }));
+    scene.set_you(Some(You { lat: 48.2082, lon: 16.3738, accuracy_m: 20.0, heading_deg: None, speed_ms: None }));
     let you = scene.frame(0.016, 400.0, 800.0).you.unwrap();
     assert!(!you.on_land && !you.in_view);
 
@@ -496,7 +496,7 @@ fn the_locate_button_comes_in_below_the_phone_looking_up_the_slope() {
     let scene = hintertux();
     scene.frame(0.016, 400.0, 800.0);
     let (lat, lon) = (47.0985, 11.6845);
-    scene.set_you(Some(You { lat, lon, accuracy_m: 20.0 }));
+    scene.set_you(Some(You { lat, lon, accuracy_m: 20.0, heading_deg: None, speed_ms: None }));
     let wide = scene.frame(0.016, 400.0, 800.0);
     let ring = wide.you.unwrap().radius;
 
@@ -520,7 +520,7 @@ fn the_locate_button_comes_in_below_the_phone_looking_up_the_slope() {
 fn a_day_has_no_phone_on_it() {
     use trailrider_ffi::You;
     let day = scene("hintertux.gpx", "ski", World::Cartoon);
-    day.set_you(Some(You { lat: 47.0985, lon: 11.6845, accuracy_m: 20.0 }));
+    day.set_you(Some(You { lat: 47.0985, lon: 11.6845, accuracy_m: 20.0, heading_deg: None, speed_ms: None }));
     assert!(day.frame(0.016, 400.0, 800.0).you.is_none());
     assert!(!day.orbit_look_at(47.0985, 11.6845));
 }

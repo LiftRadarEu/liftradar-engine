@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 mod ground_names;
 mod route;
+mod you;
 use ground_names::{GlyphAtlas, GroundText};
 pub use route::{
     LegKind, RouteAnswer, RouteEndOnScreen, RouteFrom, RouteHardest, RouteKind, RouteLeg, RouteLift, RouteOptions, RouteProblem, RouteWay,
@@ -201,12 +202,16 @@ pub struct Frame {
     pub route_end: Option<RouteEndOnScreen>,
 }
 
-/// Where the phone is, as its location says: degrees, and how far off it may be, in metres.
+/// Where the phone is, as its location says: degrees, and how far off it may be, in metres; and, when the
+/// location gives them, its heading (degrees clockwise from north) and speed (metres a second). With them
+/// the phone's skier faces the way it goes, and on a lift its cabin moves at its pace.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct You {
     pub lat: f64,
     pub lon: f64,
     pub accuracy_m: f64,
+    pub heading_deg: Option<f64>,
+    pub speed_ms: Option<f64>,
 }
 
 /// The phone's place on the picture (density-independent pixels, as `frame`'s size), for the phone to
@@ -222,6 +227,9 @@ pub struct YouOnScreen {
     pub in_view: bool,
     /// Behind a hill from where the camera is: the phone draws the dot faded.
     pub hidden: bool,
+    /// The scene draws the phone there itself: a skier, or its cabin or chair on a lift. The phone then
+    /// draws only the ring (and the dot, faded, when it's `hidden`).
+    pub model: bool,
 }
 
 /// Whose a name over the land is.
@@ -314,6 +322,8 @@ struct Live {
     /// A resort on its own: where the phone is (`set_you`), and where the camera is gliding to
     /// (`orbit_look_at`, `orbit_locate`).
     you: Option<You>,
+    /// ... and as the land shows it (you::YouState).
+    you_state: Option<you::YouState>,
     fly: Option<Fly>,
     /// A resort on its own: the ways to a lift last found (`route`), and the one marked on the land
     /// (`show_route`), while nothing is picked.
@@ -687,6 +697,7 @@ impl Scene {
                 ground: Vec::new(),
                 marked: 0,
                 you: None,
+                you_state: None,
                 fly: None,
                 routes: Vec::new(),
                 shown_route: None,
@@ -939,7 +950,7 @@ const PICKED_PX: f64 = 2048.0;
 
 /// Where the phone is on the picture (`Frame::you`).
 fn you_on_screen(r: &ResortFrame, view: &View, you: You, w: f64, h: f64) -> YouOnScreen {
-    let off = YouOnScreen { x: 0.0, y: 0.0, radius: 0.0, on_land: false, in_view: false, hidden: false };
+    let off = YouOnScreen { x: 0.0, y: 0.0, radius: 0.0, on_land: false, in_view: false, hidden: false, model: false };
     let Some([x, z]) = r.on_land(you.lat, you.lon) else { return off };
     let p = [x, r.ground(x, z) + YOU_RISE_M, z];
     let m = view_projection(view, w / h);
@@ -964,6 +975,7 @@ fn you_on_screen(r: &ResortFrame, view: &View, you: You, w: f64, h: f64) -> YouO
         on_land: true,
         in_view: (0.0..=w).contains(&sx) && (0.0..=h).contains(&sy),
         hidden,
+        model: false,
     }
 }
 
@@ -1751,10 +1763,14 @@ impl Scene {
     /// A resort on its own: where the phone is, or None when it isn't known (or isn't to be shown); each
     /// frame then says where it is on the picture (`Frame::you`). Nothing on a day.
     pub fn set_you(&self, you: Option<You>) {
-        if self.resort.is_none() {
+        let Some(r) = &self.resort else { return };
+        let mut live = self.live();
+        if live.you == you {
             return;
         }
-        self.live().you = you;
+        let now = live.real;
+        live.you_state = you.and_then(|you| you::fix(r, &you, live.you_state, now));
+        live.you = you;
     }
 
     /// A resort on its own: the camera glides over a quarter of a second or so to look at a place in
@@ -2079,6 +2095,7 @@ impl Scene {
                 ground: Vec::new(),
                 marked: 0,
                 you: None,
+                you_state: None,
                 fly: None,
                 routes: Vec::new(),
                 shown_route: None,
@@ -2142,12 +2159,33 @@ impl Scene {
             }
         }
         let t = live.real;
+        // The phone: on a lift, in a cabin of its own; else a skier where it is.
+        if let Some(st) = live.you_state.as_mut() {
+            you::advance(st, dt, t);
+        }
+        let ride = live.you_state.as_ref().and_then(|st| you::lift_ride(st, &live.lifts));
+        live.lifts.set_you(ride);
         let mut chairs: BTreeMap<&'static str, Vec<f32>> = BTreeMap::new();
+        let mut in_cabin = false;
         for chair in live.lifts.place_chairs(t, 0, t, true, dt) {
             let kit = lift_look(chair.kind, chair.variant, self.world);
             let mesh = if chair.occupied { kit.ridden_chair } else { kit.chair };
-            chairs.entry(mesh).or_default().extend(instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), 1.0));
+            let size = if chair.yours {
+                in_cabin = true;
+                you::cabin_size(mesh, chair.at, &live.cam, self.px_m, h)
+            } else {
+                1.0
+            };
+            chairs.entry(mesh).or_default().extend(instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size));
         }
+        let (mut figures, mut bones) = (Vec::new(), Vec::new());
+        if let Some(st) = live.you_state.as_ref().filter(|st| !you::riding(st)) {
+            let (one, pose) = you::skier(r, st, self.jackets[0], live.real * CYCLE_RATE);
+            figures.extend(one);
+            bones = vec![0.0f32; self.figure.bones * 16];
+            self.figure.pose(&pose, &mut bones);
+        }
+        let model = in_cabin || !figures.is_empty();
         let [lng, lat] = self.lng_lat;
         let sun = sun_position(&self.meta.date, lat, lng, live.hour * 3600.0, f64::from(self.meta.utc_offset_s) / 3600.0);
         let (sun_dir, sun_color) = sun.map_or(([0.0, 1.0, 0.0], [1.0, 1.0, 1.0]), |s| {
@@ -2181,8 +2219,8 @@ impl Scene {
                 .into_iter()
                 .map(|(mesh, instances)| MovingLayer { mesh: mesh.to_owned(), instances: bytes(&instances) })
                 .collect(),
-            figures: Vec::new(),
-            bones: Vec::new(),
+            figures: bytes(&figures),
+            bones: bytes(&bones),
             clip_s: 0.0,
             total_s: 0.0,
             done_fraction: 0.0,
@@ -2194,7 +2232,7 @@ impl Scene {
             ground_kinds: kinds.to_vec(),
             marked: live.marked,
             still,
-            you: live.you.map(|you| you_on_screen(r, &view, you, w, h)),
+            you: live.you.map(|you| YouOnScreen { model, ..you_on_screen(r, &view, you, w, h) }),
             route_end: route::route_end_on_screen(r, live, &view, w, h),
         }
     }

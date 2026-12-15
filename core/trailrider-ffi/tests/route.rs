@@ -139,15 +139,69 @@ fn from_where_the_phone_is() {
     let lifts = scene.route_lifts();
     let target = named(&lifts, "8er Sommerberg");
     let (lat, lon) = on_a_hintertux_piste();
-    let answer = scene.route(RouteFrom::Position { lat, lon }, target.index, ANY);
+    let answer = scene.route(RouteFrom::Position { lat, lon, heading_deg: None }, target.index, ANY);
     assert!(answer.problem.is_none() && !answer.routes.is_empty(), "{answer:?}");
     assert_eq!(
-        scene.route(RouteFrom::Position { lat: 48.21, lon: 16.37 }, target.index, ANY).problem,
+        scene.route(RouteFrom::Position { lat: 48.21, lon: 16.37, heading_deg: None }, target.index, ANY).problem,
         Some(RouteProblem::OffTheLand),
         "Vienna"
     );
     assert_eq!(scene.route(RouteFrom::Lift { index: 999 }, target.index, ANY).problem, Some(RouteProblem::NoSuchLift));
     assert_eq!(scene.route(RouteFrom::Lift { index: 0 }, 999, ANY).problem, Some(RouteProblem::NoSuchLift));
+}
+
+/// A Hintertux lift's line in the kept tiles: its bottom and top, (lat, lon).
+fn hintertux_lift(name: &str) -> ((f64, f64), (f64, f64)) {
+    let tile: serde_json::Value = serde_json::from_str(&served_ski("https://tiles.liftradar.eu/ski/v1/10/545/359.json")).unwrap();
+    let lift = tile["lifts"].as_array().unwrap().iter().find(|l| l["lr"] == "at/hintertux" && l["name"] == name).expect(name);
+    let c = lift["c"].as_array().unwrap();
+    let at = |p: &serde_json::Value| (p[1].as_f64().unwrap(), p[0].as_f64().unwrap());
+    (at(&c[0]), at(&c[c.len() - 1]))
+}
+
+/// The heading (degrees from north) from `a` to `b`.
+fn heading(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dn, de) = (b.0 - a.0, (b.1 - a.1) * a.0.to_radians().cos());
+    de.atan2(dn).to_degrees()
+}
+
+#[test]
+fn on_a_gondola_the_way_carries_on_up_it() {
+    let scene = resort("at/hintertux", &[]);
+    let lifts = scene.route_lifts();
+    let target = named(&lifts, "Babylift Hintertux");
+    let (bottom, top) = hintertux_lift("Gletscherbus 3");
+    let mid = ((bottom.0 + top.0) / 2.0, (bottom.1 + top.1) / 2.0);
+    let up = heading(bottom, top);
+    for heading_deg in [None, Some(up)] {
+        let answer = scene.route(RouteFrom::Position { lat: mid.0, lon: mid.1, heading_deg }, target.index, ANY);
+        let first = &answer.routes.first().unwrap_or_else(|| panic!("{answer:?}")).legs[0];
+        assert!(first.kind == LegKind::Lift && first.riding && !first.down, "{heading_deg:?}: {first:?}");
+        assert_eq!(first.name.as_deref(), Some("Gletscherbus 3"));
+        assert!(first.climb_m > 0.0 || first.length_m > 0.0, "the rest of the ride: {first:?}");
+    }
+    // Coming down in it (a gondola carries people down).
+    let answer = scene.route(RouteFrom::Position { lat: mid.0, lon: mid.1, heading_deg: Some(up + 180.0) }, target.index, ANY);
+    let first = &answer.routes[0].legs[0];
+    assert!(first.riding && first.down, "{first:?}");
+    // Across it, it's no ride.
+    let answer = scene.route(RouteFrom::Position { lat: mid.0, lon: mid.1, heading_deg: Some(up + 90.0) }, target.index, ANY);
+    assert!(answer.routes.first().is_none_or(|r| !r.legs[0].riding), "{answer:?}");
+}
+
+#[test]
+fn skiing_down_under_a_chair_is_no_ride() {
+    let scene = resort("at/hintertux", &[]);
+    let lifts = scene.route_lifts();
+    let target = named(&lifts, "Sommerberg");
+    let (bottom, top) = hintertux_lift("Lärmstange 1");
+    let mid = ((bottom.0 + top.0) / 2.0, (bottom.1 + top.1) / 2.0);
+    let down = heading(top, bottom);
+    let answer = scene.route(RouteFrom::Position { lat: mid.0, lon: mid.1, heading_deg: Some(down) }, target.index, ANY);
+    assert!(answer.routes.first().is_none_or(|r| !r.legs[0].riding), "{answer:?}");
+    let answer = scene.route(RouteFrom::Position { lat: mid.0, lon: mid.1, heading_deg: Some(heading(bottom, top)) }, target.index, ANY);
+    let first = &answer.routes[0].legs[0];
+    assert!(first.riding && first.name.as_deref() == Some("Lärmstange 1"), "up it: {first:?}");
 }
 
 #[test]
@@ -230,4 +284,65 @@ fn a_resorts_land_from_the_tiles_its_grid_needs() {
     let wanted = loader.height_tiles().expect("prepared");
     assert!(wanted.iter().all(|t| t.zoom == 13), "{:?}", wanted.iter().map(|t| t.zoom).collect::<Vec<_>>());
     assert!((4..=16).contains(&wanted.len()), "{} tiles", wanted.len());
+}
+
+/// The phone's own cabin among a frame's chairs: the one drawn larger (its size, the 7th float), where.
+fn your_cabin(scene: &Scene) -> Option<[f32; 3]> {
+    let frame = scene.frame(1.0 / 60.0, 400.0, 800.0);
+    frame
+        .chairs
+        .iter()
+        .flat_map(|layer| floats(&layer.instances).as_chunks::<8>().0.iter().map(|c| c.to_vec()).collect::<Vec<_>>())
+        .find_map(|c| (c[6] > 1.0).then_some([c[0], c[1], c[2]]))
+}
+
+#[test]
+fn the_phone_is_a_skier_on_the_snow_and_its_cabin_on_a_lift() {
+    use trailrider_ffi::You;
+    let scene = resort("at/hintertux", &[]);
+    scene.frame(0.016, 400.0, 800.0);
+
+    // On a piste: a skier there, no dot (only the ring), no cabin of its own.
+    let (lat, lon) = on_a_hintertux_piste();
+    scene.set_you(Some(You { lat, lon, accuracy_m: 10.0, heading_deg: None, speed_ms: None }));
+    let frame = scene.frame(0.016, 400.0, 800.0);
+    assert_eq!(frame.figures.len(), 32, "one skier");
+    assert!(!frame.bones.is_empty());
+    assert!(frame.you.unwrap().model);
+    assert!(your_cabin(&scene).is_none());
+
+    // Up the gondola at 6 m/s: in a cabin of its own, larger, going up at that pace.
+    let (bottom, top) = hintertux_lift("Gletscherbus 3");
+    let mid = ((bottom.0 + top.0) / 2.0, (bottom.1 + top.1) / 2.0);
+    let up = heading(bottom, top);
+    scene.set_you(Some(You { lat: mid.0, lon: mid.1, accuracy_m: 10.0, heading_deg: Some(up), speed_ms: Some(6.0) }));
+    let frame = scene.frame(0.016, 400.0, 800.0);
+    assert!(frame.figures.is_empty(), "no skier: in the cabin");
+    assert!(frame.you.unwrap().model);
+    for _ in 0..120 {
+        your_cabin(&scene);
+    }
+    let a = your_cabin(&scene).expect("its cabin");
+    for _ in 0..59 {
+        your_cabin(&scene);
+    }
+    let b = your_cabin(&scene).expect("its cabin");
+    let moved = (b[0] - a[0]).hypot(b[2] - a[2]);
+    assert!((4.5..7.5).contains(&moved), "about 6 m in a second on the flat: {moved}");
+
+    // The lift stopped (the phone still): the cabin waits.
+    scene.set_you(Some(You { lat: mid.0, lon: mid.1, accuracy_m: 10.0, heading_deg: None, speed_ms: Some(0.0) }));
+    for _ in 0..120 {
+        your_cabin(&scene);
+    }
+    let a = your_cabin(&scene).expect("its cabin");
+    for _ in 0..59 {
+        your_cabin(&scene);
+    }
+    let b = your_cabin(&scene).expect("its cabin");
+    assert!((b[0] - a[0]).hypot(b[2] - a[2]) < 0.5, "still: {a:?} {b:?}");
+
+    scene.set_you(None);
+    let frame = scene.frame(0.016, 400.0, 800.0);
+    assert!(frame.figures.is_empty() && frame.you.is_none() && your_cabin(&scene).is_none());
 }

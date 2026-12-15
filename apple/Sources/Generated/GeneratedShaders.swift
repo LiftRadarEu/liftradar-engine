@@ -852,7 +852,7 @@ fragment realSnowFragmentOutput realSnowFragment(
     metal::float4 _e146 = picked.sample(linearClamp, _e4);
     metal::float2 mark = _e146.xy;
     float full = mark.x * metal::max(piste_2, metal::smoothstep(1.0, 6.0, metresPerPx));
-    float faded = (mark.y * (1.0 - mark.x)) * 0.7;
+    float faded = (mark.y * (1.0 - mark.x)) * 0.35;
     float _e166 = real.pisteAccent;
     float line = (((piste_2 * (1.0 - outside)) * _e166) * 0.8) * (1.0 - faded);
     metal::float3 away = metal::float3(1.0) - pisteColor;
@@ -1976,25 +1976,25 @@ vertex figureVertexOutput figureVertex(
     float _e22 = model.viewPxY;
     float _e26 = model.pxPerUnitDepth;
     float pxPerUnit_1 = ((_e19 * _e22) * _e26) / metal::max(c_1.w, 0.0001);
-    float _e34 = model.height;
-    float grow = metal::max(1.0, 16.0 / (_e34 * pxPerUnit_1));
+    float _e37 = model.height;
+    float grow = metal::max(1.0, metal::max(16.0, jacket.w) / (_e37 * pxPerUnit_1));
     float unitsPerPx = 1.0 / (pxPerUnit_1 * grow);
     metal::float3 posed = (_e9 * metal::float4(vertex_1.position.xyz, 1.0)).xyz * 0.65;
     metal::float3 outward = (_e9 * metal::float4(vertex_1.outward.xyz, 0.0)).xyz;
-    float _e59 = model.grow;
-    float _e62 = model.inkPx;
-    metal::float3 local_2 = posed + (outward * metal::max(_e59, _e62 * unitsPerPx));
-    metal::float3 _e69 = turnYaw(local_2, one_1.w);
-    float _e72 = model.unit;
-    metal::float3 world_1 = one_1.xyz + (_e69 * (_e72 * grow));
-    metal::float4x4 _e80 = model.viewProj;
-    out_1.pos = _e80 * metal::float4(world_1, 1.0);
-    metal::float3 _e92 = turnYaw((_e9 * metal::float4(vertex_1.normal.xyz, 0.0)).xyz, one_1.w);
-    out_1.normal = _e92;
+    float _e61 = model.grow;
+    float _e64 = model.inkPx;
+    metal::float3 local_2 = posed + (outward * metal::max(_e61, _e64 * unitsPerPx));
+    metal::float3 _e71 = turnYaw(local_2, one_1.w);
+    float _e74 = model.unit;
+    metal::float3 world_1 = one_1.xyz + (_e71 * (_e74 * grow));
+    metal::float4x4 _e82 = model.viewProj;
+    out_1.pos = _e82 * metal::float4(world_1, 1.0);
+    metal::float3 _e94 = turnYaw((_e9 * metal::float4(vertex_1.normal.xyz, 0.0)).xyz, one_1.w);
+    out_1.normal = _e94;
     out_1.color = (vertex_1.paint.w > 0.5) ? jacket.xyz : vertex_1.paint.xyz;
     out_1.glow = 0.0;
-    ModelOut _e104 = out_1;
-    const auto _tmp_1 = _e104;
+    ModelOut _e106 = out_1;
+    const auto _tmp_1 = _e106;
     return figureVertexOutput { _tmp_1.pos, _tmp_1.normal, _tmp_1.color, _tmp_1.glow };
 }
 

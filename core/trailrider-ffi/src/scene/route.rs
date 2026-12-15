@@ -29,8 +29,11 @@ pub struct RouteLift {
 /// Where a way starts.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
 pub enum RouteFrom {
-    /// Where the phone is, in degrees.
-    Position { lat: f64, lon: f64 },
+    /// Where the phone is, in degrees, and, while it moves (a metre a second or so), its heading: degrees
+    /// clockwise from north, as the phones' locations give it. Over a lift's line, moving up it, the way
+    /// starts with the rest of that ride ("Stay on to the top"), not down the piste under it; with no
+    /// heading, over a gondola's line (or a chair's well away from the pistes) too.
+    Position { lat: f64, lon: f64, heading_deg: Option<f64> },
     /// The top of a lift (its RouteLift index).
     Lift { index: u32 },
 }
@@ -85,6 +88,9 @@ pub struct RouteLeg {
     pub open: Option<bool>,
     /// A lift's: open only as in preparation (`open` true): it may not run yet; say to check that it does.
     pub preparation: bool,
+    /// A lift's: the phone is on it already, the way's first leg the rest of the ride (its length, climb
+    /// and time from where the phone is): "Stay on to the top" (or the bottom, `down`).
+    pub riding: bool,
     pub length_m: f64,
     /// Up (or down, negative), metres.
     pub climb_m: f64,
@@ -134,8 +140,23 @@ const ROUTE_ELSEWHERE: u32 = 0xFF00_FF00;
 const WALK_UP_M: f64 = 2.0;
 
 impl ResortFrame {
+    /// A heading at a place (degrees clockwise from north, as the phones' locations give it) as a way over
+    /// the land, `x`, `z`, a unit; none off the land.
+    pub(super) fn toward(&self, lat: f64, lon: f64, heading_deg: f64) -> Option<[f64; 2]> {
+        if !heading_deg.is_finite() {
+            return None;
+        }
+        let [x, z] = self.on_land(lat, lon)?;
+        let (sin, cos) = heading_deg.to_radians().sin_cos();
+        let step = 1e-4;
+        let [ax, az] = self.on_land(lat + cos * step, lon + sin * step / lat.to_radians().cos().max(0.01))?;
+        let (dx, dz) = (ax - x, az - z);
+        let n = dx.hypot(dz);
+        (n > 1e-9).then(|| [dx / n, dz / n])
+    }
+
     /// The network of the resort's lifts and its pistes drawn as lines, made once.
-    fn network(&self) -> &(Network, Vec<usize>) {
+    pub(super) fn network(&self) -> &(Network, Vec<usize>) {
         self.network.get_or_init(|| {
             let lifts = self
                 .lift_lines
@@ -147,6 +168,7 @@ impl ResortFrame {
                     NetLift {
                         bottom: line.first().map_or([0.0; 3], on_ground),
                         top: line.last().map_or([0.0; 3], on_ground),
+                        line: line.iter().map(on_ground).collect(),
                         kind: self.lift_kinds[k],
                         length_m: info.length_m,
                         duration_s: info.duration_s,
@@ -299,6 +321,7 @@ fn route_of(r: &ResortFrame, ways: &[NetWay], route: &ski::Route) -> RouteWay {
                 colour: None,
                 open: None,
                 preparation: false,
+                riding: leg.riding,
                 length_m: leg.length_m,
                 climb_m: leg.climb_m,
                 time_s: leg.time_s,
@@ -453,9 +476,13 @@ impl Scene {
         let Some(r) = &self.resort else { return none(RouteProblem::NoSuchLift) };
         let start = match from {
             RouteFrom::Lift { index } => RouteStart::LiftTop(index as usize),
-            RouteFrom::Position { lat, lon } => {
+            RouteFrom::Position { lat, lon, heading_deg } => {
                 let Some([x, z]) = r.on_land(lat, lon) else { return none(RouteProblem::OffTheLand) };
-                RouteStart::At([x, r.ground(x, z), z])
+                let at = [x, r.ground(x, z), z];
+                match heading_deg.and_then(|h| r.toward(lat, lon, h)) {
+                    Some(toward) => RouteStart::Moving(at, toward),
+                    None => RouteStart::At(at),
+                }
             }
         };
         let hardest = match options.hardest {

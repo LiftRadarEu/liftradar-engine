@@ -337,6 +337,8 @@ pub struct Chair {
     pub variant: u8,
     /// How much further down a T-bar reaches, in model units, to where the snow is.
     pub stretch: Option<f64>,
+    /// The one the phone is in (Lifts::set_you): its own, drawn larger to stand for the phone.
+    pub yours: bool,
 }
 
 /// Floats a chair packs into.
@@ -351,6 +353,18 @@ impl Chair {
         [x, y, z, self.yaw, self.pitch, f64::from(u8::from(self.occupied)), kind, self.stretch.unwrap_or(f64::NAN), f64::from(self.variant)]
     }
 }
+
+/// The phone on one of a resort's lifts (Lifts::set_you): which (its index in the lifts, `Lifts::of_resort`),
+/// how far up it, 0 to 1, and whether it's riding it down (a gondola's).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct YouRide {
+    pub lift: usize,
+    pub f: f64,
+    pub down: bool,
+}
+
+/// The phone's rider among a day's people.
+const YOU: usize = usize::MAX;
 
 /// Where a rider is: on which lift (None for none) and how far up it, 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -476,6 +490,8 @@ struct Lift {
     tunnel: bool,
     /// Known not to run (Line::open): its cable stands still, unless someone rides it.
     stopped: bool,
+    /// Which of meta.resort_lifts it is (Line::resort).
+    resort: Option<usize>,
     /// In preparation (Line::preparation): its cable edges back and forth, as on a trial run, unless someone rides it.
     trial: bool,
 }
@@ -630,6 +646,8 @@ pub struct Lifts {
     cables: Vec<Cable>,
     /// Real seconds the chairs have been placed for (place_chairs' dt), for the lifts in preparation's to and fro.
     clock: f64,
+    /// The phone on a lift (set_you).
+    you: Option<YouRide>,
     /// Every station, middle ones first.
     pub stations: Vec<Station>,
     pub pylons: Vec<Pylon>,
@@ -763,6 +781,7 @@ impl Lifts {
             chairs,
             cables,
             clock: 0.0,
+            you: None,
             stations,
             pylons,
             cable_segments: segments,
@@ -770,6 +789,17 @@ impl Lifts {
             marks,
             open_pistes,
         }
+    }
+
+    /// The index among the lifts of the resort's lift `resort` (meta.resort_lifts), when it's drawn.
+    pub fn of_resort(&self, resort: usize) -> Option<usize> {
+        self.lifts.iter().position(|l| l.resort == Some(resort))
+    }
+
+    /// The phone riding a lift, or none: its cable runs at the phone's pace with it in a chair of its own (up),
+    /// or its car or cabin drawn where it is (down), `Chair::yours`. Not seen under the ground.
+    pub fn set_you(&mut self, ride: Option<YouRide>) {
+        self.you = ride.filter(|r| r.lift < self.lifts.len());
     }
 
     /// The lift you are riding at replay time t, and how far up it you are, between samples too.
@@ -867,11 +897,17 @@ impl Lifts {
     /// yours while you are going up (when `skied`).
     pub fn place_chairs(&mut self, t: f64, watched: usize, sway_time: f64, skied: bool, dt: f64) -> Vec<Chair> {
         let sway = |f: f64, phase: f64| (0.04 + 0.2 * (1.0 - (f.min(1.0 - f) / 0.06).min(1.0))) * (sway_time * 2.2 + phase).sin();
-        let riders: Vec<(RiderAt, usize)> = if skied {
+        let mut riders: Vec<(RiderAt, usize)> = if skied {
             (0..self.people).map(|person| (self.rider_at(t, person), person)).filter(|(r, _)| r.lift.is_some()).collect()
         } else {
             Vec::new()
         };
+        // The phone going up a lift runs its cable as a rider does; going down, its cabin is only drawn there.
+        let you_down = self.you.filter(|y| y.down);
+        if let Some(you) = self.you.filter(|y| !y.down) {
+            riders.push((RiderAt { lift: Some(you.lift), f: you.f.clamp(0.0, 1.0) }, YOU));
+        }
+        let watched = if self.you.is_some_and(|y| !y.down) { YOU } else { watched };
         self.clock += dt.max(0.0);
         for index in 0..self.lifts.len() {
             self.move_cable(index, dt, &riders, watched);
@@ -885,7 +921,9 @@ impl Lifts {
                 let car = usize::from(start > 0.0);
                 let up = lift.shuttle_f(run);
                 let f = if car == 0 { up } else { 1.0 - up };
-                out.push(self.car(lift, f, car, i as f64 * 1.7, &sway, car == 0 && rider.is_some()));
+                let mut chair = self.car(lift, f, car, i as f64 * 1.7, &sway, car == 0 && rider.is_some());
+                chair.yours = car == 0 && rider == Some(YOU);
+                out.push(chair);
                 continue;
             }
             if lift.kind == LiftKind::Carpet {
@@ -894,7 +932,16 @@ impl Lifts {
                 if d < lift.length {
                     let f = d / lift.length;
                     let at = self.at(lift, f, 0.0);
-                    out.push(Chair { at, yaw: lift.yaw, pitch: self.slope(lift, f), occupied: false, kind, variant, stretch: None });
+                    out.push(Chair {
+                        at,
+                        yaw: lift.yaw,
+                        pitch: self.slope(lift, f),
+                        occupied: false,
+                        kind,
+                        variant,
+                        stretch: None,
+                        yours: false,
+                    });
                 }
                 continue;
             }
@@ -910,10 +957,18 @@ impl Lifts {
                 continue;
             }
             let (at, yaw, f) = self.around(lift, distance);
-            out.push(Chair { at, yaw, pitch: sway(f, i as f64 * 1.7), occupied: false, kind, variant, stretch: None });
+            // Going down: the empty cabin where the phone's is drawn makes room for it.
+            if let Some(you) = you_down
+                && you.lift == lift_index
+                && wrap(distance, lift.loop_length) > lift.length
+                && (f - you.f).abs() * lift.length < self.sizes.chair_spacing * 0.5
+            {
+                continue;
+            }
+            out.push(Chair { at, yaw, pitch: sway(f, i as f64 * 1.7), occupied: false, kind, variant, stretch: None, yours: false });
         }
         let model_unit = self.sizes.cable_height / self.sizes.model_cable_height; // metres per model unit
-        for (at, _) in &riders {
+        for (at, person) in &riders {
             let lift = &self.lifts[at.lift.expect("riders are on a lift")];
             if lift.kind.shuttles() || lift.tunnel {
                 continue; // in a car, or under the ground: not seen
@@ -928,7 +983,24 @@ impl Lifts {
                 kind: lift.kind,
                 variant: lift.variant,
                 stretch,
+                yours: *person == YOU,
             });
+        }
+        if let Some(you) = you_down {
+            let lift = &self.lifts[you.lift];
+            if !lift.kind.shuttles() && !lift.tunnel {
+                let f = you.f.clamp(0.0, 1.0);
+                out.push(Chair {
+                    at: self.at(lift, f, -1.0),
+                    yaw: lift.yaw_at(f) + PI,
+                    pitch: sway(f, 0.0),
+                    occupied: true,
+                    kind: lift.kind,
+                    variant: lift.variant,
+                    stretch: None,
+                    yours: true,
+                });
+            }
         }
         out.retain(|chair| self.land.holds(chair.at));
         out
@@ -939,7 +1011,7 @@ impl Lifts {
     fn car(&self, lift: &Lift, f: f64, car: usize, phase: f64, sway: &dyn Fn(f64, f64) -> f64, occupied: bool) -> Chair {
         let at = self.at(lift, f, lift.car_way(f, car));
         let pitch = if lift.kind == LiftKind::Funicular { self.slope(lift, f) } else { 0.4 * sway(f, phase) };
-        Chair { at, yaw: lift.yaw_at(f), pitch, occupied, kind: lift.kind, variant: lift.variant, stretch: None }
+        Chair { at, yaw: lift.yaw_at(f), pitch, occupied, kind: lift.kind, variant: lift.variant, stretch: None, yours: false }
     }
 
     /// How steep a lift on the ground is at f, as a pitch up it.
@@ -1611,6 +1683,7 @@ fn lift_on(line: &Line, rides: &[Ride], place: &Place) -> (Lift, f64) {
         wait,
         tunnel: line.tunnel,
         stopped: line.open == Some(false),
+        resort: line.resort,
         trial: line.preparation,
     };
     if lift.kind == LiftKind::Tram {
@@ -1816,6 +1889,7 @@ mod tests {
             wait,
             tunnel: false,
             stopped: false,
+            resort: None,
             trial: false,
         }
     }
