@@ -1776,12 +1776,20 @@ impl Scene {
     /// A resort on its own: the camera glides over a quarter of a second or so to look at a place in
     /// degrees, as it is, no closer or turned. False, and nothing moves, when the place isn't on the land
     /// (or on a day). A finger moving the land stops the glide.
+    /// Still on its way in from `orbit_locate` (the phones follow each fix, a few a second), it goes on
+    /// coming in and turning as that said, to the new place: else the next fix stopped it short, farther.
     pub fn orbit_look_at(&self, lat: f64, lon: f64) -> bool {
         let Some(r) = &self.resort else { return false };
         let Some(at) = r.on_land(lat, lon) else { return false };
         let mut live = self.live();
         live.touched = true;
-        live.fly = Some(Fly { at, distance: None, yaw: None, pitch: None });
+        let on_way = live.fly;
+        live.fly = Some(Fly {
+            at,
+            distance: on_way.and_then(|f| f.distance),
+            yaw: on_way.and_then(|f| f.yaw),
+            pitch: on_way.and_then(|f| f.pitch),
+        });
         true
     }
 
