@@ -2077,7 +2077,9 @@ impl Scene {
             piste_infos: view.piste_info.clone(),
             square,
         };
-        let figure_name = figure_for(Activity::Ski, None, world);
+        // The phone's skier, the only figure here, in the skier's own look (look.json's skierLook, as liftradar.eu's
+        // author picture is) on every map, not the realistic map's realSkier.
+        let figure_name = figure_for(Activity::Ski, None, World::Cartoon);
         let figure = models::figure(figure_name).expect("every sport has a figure");
         let view0 = View { target: [0.0; 3], distance: half_m * 2.5, yaw: 0.0, pitch: resort.pitch };
         Scene {
