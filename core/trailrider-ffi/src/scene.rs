@@ -2170,13 +2170,15 @@ impl Scene {
         for chair in live.lifts.place_chairs(t, 0, t, true, dt) {
             let kit = lift_look(chair.kind, chair.variant, self.world);
             let mesh = if chair.occupied { kit.ridden_chair } else { kit.chair };
-            let size = if chair.yours {
+            let stretch = chair.stretch.unwrap_or(0.0);
+            let (size, up) = if chair.yours {
                 in_cabin = true;
-                you::cabin_size(mesh, chair.at, &live.cam, self.px_m, h)
+                you::cabin(mesh, chair.at, stretch, &live.cam, self.px_m, h)
             } else {
-                1.0
+                (1.0, 0.0)
             };
-            chairs.entry(mesh).or_default().extend(instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size));
+            let [x, y, z] = chair.at;
+            chairs.entry(mesh).or_default().extend(instance([x, y + up, z], chair.yaw, chair.pitch, stretch, size));
         }
         let (mut figures, mut bones) = (Vec::new(), Vec::new());
         if let Some(st) = live.you_state.as_ref().filter(|st| !you::riding(st)) {
