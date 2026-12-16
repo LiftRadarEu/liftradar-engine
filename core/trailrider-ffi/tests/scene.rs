@@ -517,6 +517,63 @@ fn the_locate_button_comes_in_below_the_phone_looking_up_the_slope() {
 }
 
 #[test]
+fn the_locate_button_comes_all_the_way_in_with_fixes_coming_on_its_way() {
+    use trailrider_ffi::You;
+    let (lat, lon) = (47.0985, 11.6845);
+    let you = |lat: f64| Some(You { lat, lon, accuracy_m: 20.0, heading_deg: None, speed_ms: None });
+    // In, with no other fix on the way; and with one every quarter second, as the phones follow it.
+    let came_in = |fixes: bool| {
+        let scene = hintertux();
+        scene.frame(0.016, 400.0, 800.0);
+        scene.set_you(you(lat));
+        assert!(scene.orbit_locate(lat, lon));
+        let mut frame = scene.frame(0.016, 400.0, 800.0);
+        for i in 0..400 {
+            if fixes && i % 15 == 14 {
+                let moved = lat + 0.00001 * f64::from(i / 15);
+                scene.set_you(you(moved));
+                assert!(scene.orbit_look_at(moved, lon));
+            }
+            frame = scene.frame(0.016, 400.0, 800.0);
+        }
+        frame.you.unwrap().radius
+    };
+    let (alone, followed) = (came_in(false), came_in(true));
+    assert!((followed - alone).abs() < alone * 0.05, "as close: {followed} against {alone}");
+}
+
+#[test]
+fn the_locate_button_brings_the_phone_above_the_card() {
+    use trailrider_ffi::You;
+    let scene = hintertux();
+    scene.frame(0.016, 400.0, 800.0);
+    let (lat, lon) = (47.0985, 11.6845);
+    scene.set_you(Some(You { lat, lon, accuracy_m: 20.0, heading_deg: None, speed_ms: None }));
+    // The card hides the bottom 300 of the picture's 800: the phone in the middle of the 500 above it.
+    scene.set_covered(300.0);
+    assert!(scene.orbit_locate(lat, lon));
+    let mut frame = scene.frame(0.016, 400.0, 800.0);
+    for i in 0..400 {
+        // Following it as the phones do, a fix every quarter second.
+        if i % 15 == 14 {
+            assert!(scene.orbit_look_at(lat, lon));
+        }
+        frame = scene.frame(0.016, 400.0, 800.0);
+    }
+    let you = frame.you.unwrap();
+    assert!((you.x - 200.0).abs() < 2.0 && (you.y - 250.0).abs() < 5.0, "above the card: {you:?}");
+
+    // The card gone, back in the middle.
+    scene.set_covered(0.0);
+    assert!(scene.orbit_look_at(lat, lon));
+    for _ in 0..400 {
+        frame = scene.frame(0.016, 400.0, 800.0);
+    }
+    let you = frame.you.unwrap();
+    assert!((you.y - 400.0).abs() < 2.0, "in the middle: {you:?}");
+}
+
+#[test]
 fn a_day_has_no_phone_on_it() {
     use trailrider_ffi::You;
     let day = scene("hintertux.gpx", "ski", World::Cartoon);

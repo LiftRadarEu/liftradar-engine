@@ -131,27 +131,57 @@ pub(super) fn riding(st: &YouState) -> bool {
     st.ride.is_some()
 }
 
-/// How tall a mesh is, in model units (its vertices' heights), once for each.
-fn mesh_height(name: &str) -> f64 {
-    static HEIGHTS: OnceLock<Mutex<HashMap<String, f64>>> = OnceLock::new();
-    let heights = HEIGHTS.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut heights = heights.lock().unwrap_or_else(|e| e.into_inner());
-    *heights.entry(name.to_owned()).or_insert_with(|| {
-        let Some(mesh) = models::mesh(name) else { return 1.0 };
-        let ys = mesh.data.as_chunks::<16>().0.iter().map(|v| f64::from(v[1]));
-        let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
-        if hi > lo { hi - lo } else { 1.0 }
+/// A ridden lift mesh's shape, in model units (its vertices' heights): its top and bottom where nothing
+/// stretches, and, on a T-bar, the skier on its strap (the vertices that stretch, models.wgsl), unstretched.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    top: f64,
+    bottom: f64,
+    skier: Option<[f64; 2]>,
+}
+
+/// A mesh's shape, once for each.
+fn shape(name: &str) -> Shape {
+    static SHAPES: OnceLock<Mutex<HashMap<String, Shape>>> = OnceLock::new();
+    let shapes = SHAPES.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut shapes = shapes.lock().unwrap_or_else(|e| e.into_inner());
+    *shapes.entry(name.to_owned()).or_insert_with(|| {
+        let unknown = Shape { top: 0.5, bottom: -0.5, skier: None };
+        let Some(mesh) = models::mesh(name) else { return unknown };
+        let span = |stretching: bool| {
+            let ys = mesh.data.as_chunks::<16>().0.iter().filter(|v| (v[3] > 0.5) == stretching).map(|v| f64::from(v[1]));
+            let (lo, hi) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)));
+            (hi > lo).then_some([lo, hi])
+        };
+        let Some([bottom, top]) = span(false) else { return unknown };
+        Shape { top, bottom, skier: span(true) }
     })
 }
 
-/// The size the phone's cabin or chair `mesh` at `at` is drawn at: CABIN_PX tall at least on a picture
-/// `h` pixels high, from the camera `view` (`unit`: metres a model unit).
-pub(super) fn cabin_size(mesh: &str, at: [f64; 3], view: &trailrider_core::camera::View, unit: f64, h: f64) -> f64 {
+/// The phone's cabin or chair `mesh` at `at` (where it hangs from the cable), drawn from the camera `view` on
+/// a picture `h` pixels high (`unit`: metres a model unit; `stretch`: a T-bar's strap, model units): how many
+/// times its size, and how many metres higher than `at`.
+/// - A cabin or chair: CABIN_PX tall at least, grown upward rather than down into the snow; the more it's
+///   grown, the nearer its floor to the cable, over it all but its own size.
+/// - On a T-bar: its skier SKIER_PX tall at least, the walking one's size, its feet left on the snow.
+pub(super) fn cabin(mesh: &str, at: [f64; 3], stretch: f64, view: &trailrider_core::camera::View, unit: f64, h: f64) -> (f64, f64) {
     let eye = eye_of(view);
     let far = (at[0] - eye[0]).hypot(at[1] - eye[1]).hypot(at[2] - eye[2]);
     let metres_per_px = far * 2.0 * (FOVY / 2.0).tan() / h.max(1.0);
-    let tall_px = mesh_height(mesh) * unit / metres_per_px.max(1e-9);
-    (CABIN_PX / tall_px.max(1e-9)).clamp(1.0, CABIN_MOST)
+    let px = |units: f64| units * unit / metres_per_px.max(1e-9);
+    let shape = shape(mesh);
+    match shape.skier {
+        Some([feet, head]) => {
+            let size = (f64::from(SKIER_PX) / px(head - feet).max(1e-9)).clamp(1.0, CABIN_MOST);
+            // The feet, `feet - stretch` under the cable, stay where they are at its own size.
+            (size, -(feet - stretch) * (size - 1.0) * unit)
+        }
+        None => {
+            let size = (CABIN_PX / px(shape.top - shape.bottom).max(1e-9)).clamp(1.0, CABIN_MOST);
+            // Its floor, `bottom * size` under the cable, raised to `bottom / size` under it.
+            (size, -shape.bottom * (size - 1.0 / size) * unit)
+        }
+    }
 }
 
 /// The phone's skier: its instance (`x, y, z, yaw, r, g, b`, and how many pixels tall it is at least) and
@@ -167,4 +197,44 @@ pub(super) fn skier(r: &ResortFrame, st: &YouState, jacket: [f64; 3], phase: f64
     let pose = FigurePose { crouch: if moving { 0.4 } else { 0.15 }, lean: 0.0, turn: 0.0, slope: slope.clamp(-0.6, 0.6), phase };
     let instance = [x as f32, y as f32, z as f32, st.yaw as f32, jacket[0] as f32, jacket[1] as f32, jacket[2] as f32, SKIER_PX];
     (instance, pose)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trailrider_core::camera::View;
+
+    /// The camera `distance` metres from a cabin at the origin.
+    fn from(distance: f64) -> View {
+        View { target: [0.0, 0.0, 0.0], distance, yaw: 0.0, pitch: 0.5 }
+    }
+
+    #[test]
+    fn a_grown_chair_rises_to_the_cable() {
+        let unit = 0.3;
+        let s = shape("riddenChair");
+        // Close by, its own size, hanging as the others do.
+        assert_eq!(cabin("riddenChair", [0.0; 3], 0.0, &from(30.0), unit, 800.0), (1.0, 0.0));
+        // From afar, grown, and over the snow: its floor near the cable, not its size times under it.
+        let (size, up) = cabin("riddenChair", [0.0; 3], 0.0, &from(4000.0), unit, 800.0);
+        assert!(size > 5.0, "{size}");
+        let floor = s.bottom * size * unit + up;
+        assert!(floor < 0.0 && floor > s.bottom * unit, "floor {floor} m from the cable");
+    }
+
+    #[test]
+    fn a_grown_t_bar_skier_stands_on_the_snow() {
+        let unit = 0.3;
+        let stretch = 12.0;
+        let [feet, head] = shape("riddenTBar").skier.expect("a T-bar's skier stretches");
+        let view = from(4000.0);
+        let (size, up) = cabin("riddenTBar", [0.0; 3], stretch, &view, unit, 800.0);
+        // Its feet where its own size has them, on the snow.
+        let snow = (feet - stretch) * unit;
+        assert!(((feet - stretch) * size * unit + up - snow).abs() < 1e-9);
+        // As tall on the picture as the walking skier.
+        let metres_per_px = 4000.0 * 2.0 * (FOVY / 2.0).tan() / 800.0;
+        let px = (head - feet) * size * unit / metres_per_px;
+        assert!((px - f64::from(SKIER_PX)).abs() < 0.5, "{px} px");
+    }
 }

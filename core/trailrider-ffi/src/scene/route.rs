@@ -522,6 +522,18 @@ impl Scene {
         }
     }
 
+    /// A resort on its own: which leg of the shown way the phone at `lat`, `lon` is on, the nearest to it (between two
+    /// that meet, the later: it's on its way); none with no way shown, or off it by more than OFF_WAY_M (the locate
+    /// button's card then stays on its step).
+    pub fn route_leg_at(&self, lat: f64, lon: f64) -> Option<u32> {
+        let r = self.resort.as_ref()?;
+        let at = r.on_land(lat, lon)?;
+        let live = self.live();
+        let route = live.shown_route.and_then(|k| live.routes.get(k))?;
+        let lines: Vec<&[[f64; 3]]> = route.legs.iter().map(|l| l.line.as_slice()).collect();
+        nearest_leg(&lines, at, OFF_WAY_M).map(|k| k as u32)
+    }
+
     /// A resort on its own: the camera glides to see the shown way whole, or its leg `leg` (turned and
     /// tipped as it is; the whole way turned along the picture, and a long one seen from further above),
     /// in the picture above its bottom `covered` (density-independent pixels, as `frame`'s: what the
@@ -581,9 +593,53 @@ impl Scene {
     }
 }
 
+/// Further than this off every leg of the way (metres on the flat), the phone isn't on it.
+const OFF_WAY_M: f64 = 150.0;
+
+/// The leg whose line (`x`, `y`, `z` points) passes nearest `at` (`x`, `z`), within `most` metres on the flat; of
+/// two about as near (a metre), the later.
+fn nearest_leg(lines: &[&[[f64; 3]]], at: [f64; 2], most: f64) -> Option<usize> {
+    let off = |line: &[[f64; 3]]| -> f64 {
+        let flat = |p: &[f64; 3]| [p[0], p[2]];
+        match line {
+            [] => f64::INFINITY,
+            [one] => (one[0] - at[0]).hypot(one[2] - at[1]),
+            _ => line
+                .windows(2)
+                .map(|w| {
+                    let ([ax, az], [bx, bz]) = (flat(&w[0]), flat(&w[1]));
+                    let (dx, dz) = (bx - ax, bz - az);
+                    let t = (((at[0] - ax) * dx + (at[1] - az) * dz) / (dx * dx + dz * dz).max(1e-9)).clamp(0.0, 1.0);
+                    (ax + t * dx - at[0]).hypot(az + t * dz - at[1])
+                })
+                .fold(f64::INFINITY, f64::min),
+        }
+    };
+    let offs: Vec<f64> = lines.iter().map(|line| off(line)).collect();
+    let nearest = offs.iter().copied().fold(f64::INFINITY, f64::min);
+    if nearest > most {
+        return None;
+    }
+    offs.iter().rposition(|&d| d <= nearest + 1.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{TOP_PITCH, whole_way_pitch, whole_way_yaw};
+    use super::{TOP_PITCH, nearest_leg, whole_way_pitch, whole_way_yaw};
+
+    #[test]
+    fn the_phone_is_on_the_leg_nearest_it_the_later_where_two_meet() {
+        // A piste east 100 m, then a lift north 100 m from its end, then a piste back west.
+        let piste = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]];
+        let lift = [[100.0, 0.0, 0.0], [100.0, 50.0, 100.0]];
+        let back = [[100.0, 50.0, 100.0], [0.0, 50.0, 100.0]];
+        let lines: [&[[f64; 3]]; 3] = [&piste, &lift, &back];
+        assert_eq!(nearest_leg(&lines, [30.0, 5.0], 150.0), Some(0));
+        assert_eq!(nearest_leg(&lines, [100.0, 0.0], 150.0), Some(1), "where they meet, the later");
+        assert_eq!(nearest_leg(&lines, [96.0, 60.0], 150.0), Some(1));
+        assert_eq!(nearest_leg(&lines, [40.0, 98.0], 150.0), Some(2));
+        assert_eq!(nearest_leg(&lines, [500.0, 500.0], 150.0), None, "off the way");
+    }
     use std::f64::consts::{FRAC_PI_2, PI};
 
     fn close(a: f64, b: f64) -> bool {

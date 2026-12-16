@@ -325,6 +325,9 @@ struct Live {
     /// ... and as the land shows it (you::YouState).
     you_state: Option<you::YouState>,
     fly: Option<Fly>,
+    /// A resort on its own: how much of the picture's bottom the phone's card hides (`set_covered`), density-
+    /// independent pixels; the place `orbit_look_at` and `orbit_locate` glide to is in the middle above it.
+    covered: f64,
     /// A resort on its own: the ways to a lift last found (`route`), and the one marked on the land
     /// (`show_route`), while nothing is picked.
     routes: Vec<trailrider_core::ski::Route>,
@@ -357,6 +360,27 @@ struct Glide {
 const GLIDE_S: f64 = 0.25;
 
 impl Live {
+    /// Where the camera looks for a place `at` on the land (`x`, `z`) to be in the middle of the picture above the
+    /// phone's card (`covered`) once it's there: at that `distance`, `yaw` and `pitch` (else the camera's), the
+    /// target moved toward the camera so the place, further off on the ground (taken as flat), is seen half the
+    /// card's height higher on the picture.
+    fn above_card(&self, at: [f64; 2], distance: Option<f64>, yaw: Option<f64>, pitch: Option<f64>) -> [f64; 2] {
+        let (_, h) = if self.size.1 > 0.0 { self.size } else { (400.0, 800.0) };
+        let covered = self.covered.clamp(0.0, h * 2.0 / 3.0);
+        if covered <= 0.0 {
+            return at;
+        }
+        let distance = distance.unwrap_or(self.cam.distance);
+        let pitch = pitch.unwrap_or(self.cam.pitch);
+        // Seen this much higher than the picture's middle, looking down at `pitch`: as far off on the ground as
+        // the camera's height over it makes of that steeper look, less how far off the target is.
+        let up = (covered / h * (FOVY / 2.0).tan()).atan();
+        let (height, off) = (distance * pitch.sin(), distance * pitch.cos());
+        let ground = height / (pitch - up).max(0.05).tan() - off;
+        let (sin, cos) = yaw.unwrap_or(self.cam.yaw).sin_cos();
+        [at[0] + ground * sin, at[1] + ground * cos]
+    }
+
     /// The ground under the fingers moved `dx`, `dy` pixels in a picture `height` high (as the web's orbit).
     fn pan(&mut self, dx: f64, dy: f64, height: f64) {
         let k = self.cam.distance / height.max(1.0);
@@ -699,6 +723,7 @@ impl Scene {
                 you: None,
                 you_state: None,
                 fly: None,
+                covered: 0.0,
                 routes: Vec::new(),
                 shown_route: None,
             }),
@@ -1776,13 +1801,25 @@ impl Scene {
     /// A resort on its own: the camera glides over a quarter of a second or so to look at a place in
     /// degrees, as it is, no closer or turned. False, and nothing moves, when the place isn't on the land
     /// (or on a day). A finger moving the land stops the glide.
+    /// Still on its way in from `orbit_locate` (the phones follow each fix, a few a second), it goes on
+    /// coming in and turning as that said, to the new place: else the next fix stopped it short, farther.
     pub fn orbit_look_at(&self, lat: f64, lon: f64) -> bool {
         let Some(r) = &self.resort else { return false };
         let Some(at) = r.on_land(lat, lon) else { return false };
         let mut live = self.live();
         live.touched = true;
-        live.fly = Some(Fly { at, distance: None, yaw: None, pitch: None });
+        let on_way = live.fly;
+        let (distance, yaw, pitch) = (on_way.and_then(|f| f.distance), on_way.and_then(|f| f.yaw), on_way.and_then(|f| f.pitch));
+        let at = live.above_card(at, distance, yaw, pitch);
+        live.fly = Some(Fly { at, distance, yaw, pitch });
         true
+    }
+
+    /// A resort on its own: how much of the picture's bottom the phone's card hides (density-independent pixels,
+    /// as `frame`'s; 0 with none), so that the place the locate button and the phone's fixes bring the camera to
+    /// (`orbit_locate`, `orbit_look_at`) is in the middle of what's seen above it, not under the card.
+    pub fn set_covered(&self, covered: f64) {
+        self.live().covered = if covered.is_finite() { covered.max(0.0) } else { 0.0 };
     }
 
     /// A resort on its own, the locate button: as `orbit_look_at`, and the camera also comes in to a
@@ -1798,6 +1835,7 @@ impl Scene {
         let first = live.first_distance;
         let distance = if first > 0.0 { LOCATE_M.clamp(first * 0.02, first * 4.0) } else { LOCATE_M };
         let yaw = yaw.map(|yaw| nearest_turn(live.cam.yaw, yaw));
+        let at = live.above_card(at, Some(distance), yaw, None);
         live.fly = Some(Fly { at, distance: Some(distance), yaw, pitch: None });
         true
     }
@@ -2039,7 +2077,9 @@ impl Scene {
             piste_infos: view.piste_info.clone(),
             square,
         };
-        let figure_name = figure_for(Activity::Ski, None, world);
+        // The phone's skier, the only figure here, in the skier's own look (look.json's skierLook, as liftradar.eu's
+        // author picture is) on every map, not the realistic map's realSkier.
+        let figure_name = figure_for(Activity::Ski, None, World::Cartoon);
         let figure = models::figure(figure_name).expect("every sport has a figure");
         let view0 = View { target: [0.0; 3], distance: half_m * 2.5, yaw: 0.0, pitch: resort.pitch };
         Scene {
@@ -2097,6 +2137,7 @@ impl Scene {
                 you: None,
                 you_state: None,
                 fly: None,
+                covered: 0.0,
                 routes: Vec::new(),
                 shown_route: None,
             }),
@@ -2170,13 +2211,15 @@ impl Scene {
         for chair in live.lifts.place_chairs(t, 0, t, true, dt) {
             let kit = lift_look(chair.kind, chair.variant, self.world);
             let mesh = if chair.occupied { kit.ridden_chair } else { kit.chair };
-            let size = if chair.yours {
+            let stretch = chair.stretch.unwrap_or(0.0);
+            let (size, up) = if chair.yours {
                 in_cabin = true;
-                you::cabin_size(mesh, chair.at, &live.cam, self.px_m, h)
+                you::cabin(mesh, chair.at, stretch, &live.cam, self.px_m, h)
             } else {
-                1.0
+                (1.0, 0.0)
             };
-            chairs.entry(mesh).or_default().extend(instance(chair.at, chair.yaw, chair.pitch, chair.stretch.unwrap_or(0.0), size));
+            let [x, y, z] = chair.at;
+            chairs.entry(mesh).or_default().extend(instance([x, y + up, z], chair.yaw, chair.pitch, stretch, size));
         }
         let (mut figures, mut bones) = (Vec::new(), Vec::new());
         if let Some(st) = live.you_state.as_ref().filter(|st| !you::riding(st)) {
