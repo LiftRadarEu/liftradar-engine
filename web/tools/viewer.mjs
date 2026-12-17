@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
-const REPO = 'mironiasty/liftradar';
+const REPO = 'LiftRadarEu/liftradar';
 const release = process.argv.includes('--release');
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: web, encoding: 'utf8', ...opts });
 
