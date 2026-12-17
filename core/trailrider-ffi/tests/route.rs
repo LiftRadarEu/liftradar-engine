@@ -1,40 +1,14 @@
 //! The way to a lift, through the phones' scene, on real resorts' tiles (shared/fixtures/inputs/ski:
 //! Hintertux and Kasprowy), their land flat.
 
-use trailrider_ffi::{LegKind, ResortLoader, RouteFrom, RouteHardest, RouteKind, RouteLift, RouteOptions, RouteProblem, Scene, World};
+mod common;
 
-/// A file of the kept ski tiles, by its URL.
-fn served_ski(url: &str) -> String {
-    let path = url.split("/ski/v1/").nth(1).expect("a ski tile URL").split('?').next().unwrap();
-    std::fs::read_to_string(format!("../../shared/fixtures/inputs/ski/{path}")).unwrap_or_default()
-}
-
-/// A Terrarium tile of land at sea level.
-fn flat_tile() -> Vec<u8> {
-    [128u8, 0, 0, 255].repeat(256 * 256)
-}
+use common::{resort, served_ski};
+use trailrider_ffi::{LegKind, ResortLoader, RouteFrom, RouteHardest, RouteKind, RouteLift, RouteOptions, RouteProblem, Scene};
 
 /// The floats in bytes the core hands over.
 fn floats(bytes: &[u8]) -> Vec<f32> {
     bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
-}
-
-/// A resort's scene, the resorts `closed` closed (all their lifts).
-fn resort(lr: &str, closed: &[&str]) -> std::sync::Arc<Scene> {
-    let resorts = served_ski("https://tiles.liftradar.eu/ski/v1/resorts.geojson");
-    let loader = ResortLoader::new(resorts, lr.to_owned()).expect("in the kept resorts.geojson");
-    let meta: serde_json::Value = serde_json::from_str(&served_ski("https://tiles.liftradar.eu/ski/v1/meta.json")).unwrap();
-    let tiles: Vec<String> = loader.ski_tile_urls("b".to_owned()).iter().map(|url| served_ski(url)).collect();
-    loader.prepare(meta["attribution"].as_str().unwrap().to_owned(), tiles).expect("its tiles");
-    loader.provide_status(Vec::new(), closed.iter().map(|&c| c.to_owned()).collect()).expect("prepared");
-    while let Ok(wanted) = loader.height_tiles()
-        && !wanted.is_empty()
-    {
-        for tile in wanted {
-            loader.provide_height(tile.zoom, tile.x, tile.y, flat_tile());
-        }
-    }
-    loader.scene(World::Realistic, "2026-01-15".to_owned(), 3600).expect("builds")
 }
 
 const ANY: RouteOptions = RouteOptions { hardest: RouteHardest::Black, avoid_closed: false };
