@@ -39,9 +39,11 @@ fn a_lift_is_picked_by_its_line_and_seen_in_the_middle() {
 fn a_piste_is_picked_by_its_pieces_not_the_lift_along_it() {
     let scene = resort("at/hintertux", &[]);
     scene.frame(1.0 / 30.0, 400.0, 800.0);
-    // Olperer 1 is a lift and a piste beside it: asked for the piste, the piste, all its pieces marked.
+    // Olperer 1 is a lift and a piste beside it: asked for the piste, the piste, its pieces marked. The map has it in
+    // easy pieces (two lines, 1.5 km) and an intermediate one (1 km): the colour most of it is.
     let picked = scene.pick_line(PickedKind::Piste, lines("runs", "Olperer 1"), 200.0).expect("a piste along them");
     assert_eq!((picked.kind, picked.name.as_deref(), picked.reference.as_deref()), (PickedKind::Piste, Some("Olperer 1"), Some("9")));
+    assert_eq!(picked.colour.as_deref(), Some("blue"));
     assert!(scene.picked_piste().is_some());
     assert!(scene.picked_cables().is_empty(), "no lift marked");
 }

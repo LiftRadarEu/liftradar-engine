@@ -17,8 +17,8 @@ const STEP_M: f64 = 10.0;
 /// Within this of a line (metres on the flat), a point is on it: a lift's or piste's line on the phone's map and
 /// the scene's, drawn from the same map, are a few metres apart at most.
 const NEAR_M: f64 = 25.0;
-/// The least share of the scene's line that must run along the lines given, for it to be the one they draw: a
-/// piste lying a short way along a longer one isn't the longer one.
+/// The least share of the scene's line (an area's edge) that must run along the lines given, for it to be one they
+/// draw: a piste lying a short way along a longer one isn't the longer one.
 const ALONG_SHARE: f64 = 0.6;
 
 #[uniffi::export]
@@ -27,8 +27,8 @@ impl Scene {
     /// it: a piste's in its pieces), picked as a tap on it picks it (marked, and what the map says of it), and the
     /// camera gliding to see the lines whole above the picture's bottom `covered` (density-independent pixels: what
     /// the phone's card hides); before the first frame, once it's drawn. Of the scene's lines that run along them
-    /// (at least ALONG_SHARE of theirs), the one the most of them runs along, and most closely. None, and nothing marked or moved, when
-    /// none of its kind does (or on a day).
+    /// (at least ALONG_SHARE of theirs), the one the most of them runs along, and most closely (`best_along`). None,
+    /// and nothing marked or moved, when none of its kind does (or on a day).
     pub fn pick_line(&self, kind: PickedKind, lines: Vec<Vec<LatLon>>, covered: f64) -> Option<Picked> {
         let r = self.resort.as_ref()?;
         let given: Vec<Vec<[f64; 2]>> = lines
@@ -54,8 +54,9 @@ impl Scene {
 }
 
 /// Of the scene's lifts (or pistes, their lines and areas), the one `given` (lines of `x`, `z` points) runs along
-/// most and most closely, of those running along it (ALONG_SHARE of an area's points inside it); none when no one
-/// does.
+/// most and most closely, of those running along it; of the pistes, of the run (its pieces of one name, number and
+/// colour, as a tap marks them) the most of `given` runs along: a piste in pieces of two colours on the map is the
+/// colour most of it is. None when no one runs along it.
 fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Option<usize> {
     let samples: Vec<[f64; 2]> = given.iter().flat_map(|line| along(line)).collect();
     if samples.is_empty() {
@@ -71,10 +72,10 @@ fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Opt
     let near_box = |line: &[[f64; 2]]| {
         line.iter().any(|p| p[0] >= lo[0] - NEAR_M && p[0] <= hi[0] + NEAR_M && p[1] >= lo[1] - NEAR_M && p[1] <= hi[1] + NEAR_M)
     };
-    // How much of the given runs along a line, and how closely (`nearness`), when the line runs along the given: of
-    // two lifts side by side, the one the given lies on.
-    let line_score = |line: &[[f64; 2]]| -> Option<f64> {
-        if line.is_empty() || !near_box(line) {
+    // How closely each of the given's points lies on a line (`nearness`; an area's inside it in full), when the
+    // line (an area's edge) runs along the given: of two lifts side by side, the one the given lies on.
+    let on_line = |line: &[[f64; 2]], area: bool| -> Option<Vec<f64>> {
+        if line.len() < if area { 3 } else { 1 } || !near_box(line) {
             return None;
         }
         let own = along(line);
@@ -82,30 +83,50 @@ fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Opt
         if (on as f64) < ALONG_SHARE * own.len() as f64 {
             return None;
         }
-        Some(samples.iter().map(|&p| nearness(off(line, p))).sum())
+        Some(samples.iter().map(|&p| if area && holds(line, p) { 1.0 } else { nearness(off(line, p)) }).collect())
     };
-    let scores: Vec<Option<f64>> = match kind {
-        PickedKind::Lift => r.lift_lines.iter().map(|l| line_score(&flat(l))).collect(),
+    let near: Vec<Option<Vec<f64>>> = match kind {
+        PickedKind::Lift => r.lift_lines.iter().map(|l| on_line(&flat(l), false)).collect(),
         PickedKind::Piste => r
             .piste_lines
             .iter()
             .zip(&r.piste_rings)
             .map(|(line, ring)| match (line, ring) {
-                (Some(line), _) => line_score(&flat(line)),
-                (None, Some(ring)) => {
-                    let ring = flat(ring);
-                    if ring.len() < 3 || !near_box(&ring) {
-                        return None;
-                    }
-                    let inside = samples.iter().filter(|&&p| holds(&ring, p)).count();
-                    (inside as f64 >= ALONG_SHARE * samples.len() as f64).then_some(inside as f64)
-                }
+                (Some(line), _) => on_line(&flat(line), false),
+                (None, Some(ring)) => on_line(&flat(ring), true),
                 (None, None) => None,
             })
             .collect(),
     };
-    scores.iter().enumerate().filter_map(|(k, s)| s.map(|s| (k, s))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    let sum = |near: &[f64]| near.iter().sum::<f64>();
+    let best =
+        |ks: &mut dyn Iterator<Item = usize>| ks.filter_map(|k| near[k].as_ref().map(|n| (k, sum(n)))).max_by(|a, b| a.1.total_cmp(&b.1));
+    if kind == PickedKind::Lift {
+        return best(&mut (0..near.len())).map(|(k, _)| k);
+    }
+    // Each run's pieces running along the given, and how much of it they cover together (each point as near as
+    // its nearest piece lies).
+    let run_of = |k: usize| {
+        let (colour, info) = &r.pistes[k];
+        (info.name.is_some() || info.reference.is_some()).then(|| (colour.as_str(), info.name.as_deref(), info.reference.as_deref()))
+    };
+    let mut runs: Vec<(Option<RunKey>, Vec<usize>)> = Vec::new();
+    for k in (0..near.len()).filter(|&k| near[k].is_some()) {
+        let run = run_of(k);
+        match runs.iter_mut().find(|(key, _)| run.is_some() && *key == run) {
+            Some((_, pieces)) => pieces.push(k),
+            None => runs.push((run, vec![k])),
+        }
+    }
+    let covered = |pieces: &[usize]| -> f64 {
+        (0..samples.len()).map(|i| pieces.iter().filter_map(|&k| near[k].as_ref().map(|n| n[i])).fold(0.0, f64::max)).sum()
+    };
+    let (_, pieces) = runs.iter().max_by(|a, b| covered(&a.1).total_cmp(&covered(&b.1)))?;
+    best(&mut pieces.iter().copied()).map(|(k, _)| k)
 }
+
+/// A piste's run as a tap marks it: its colour, name and number (ski::piste_run).
+type RunKey<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
 
 /// How much a point `d` metres off a line counts as on it: in full on it, none from NEAR_M.
 fn nearness(d: f64) -> f64 {
