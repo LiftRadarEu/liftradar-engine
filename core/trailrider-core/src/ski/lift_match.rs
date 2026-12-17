@@ -4,7 +4,7 @@
 use super::data::SkiData;
 use super::geo::{Frame, Polyline, bounds, median};
 use super::resort::ResortFinding;
-use super::types::{LiftFacts, LiftInfo, LiftKind, LiftRide, Point2, RecognisedLift, ResortLift, SkiLift};
+use super::types::{LiftFacts, LiftInfo, LiftKind, LiftRide, Point2, RecognisedLift, ResortLift, SkiLift, TwinLift};
 use crate::Day;
 use crate::math::js_round;
 use crate::samples::{Samples, State, lift_stretches};
@@ -265,28 +265,30 @@ pub(super) fn resort_lifts(day: &Day, data: &SkiData, rides: &[LiftRide], resort
         }
         ResortFinding::Found(None) => return Vec::new(),
     };
-    standing(data, &Frame::of(day), rides.iter().map(|r| r.lift).collect(), of_resort).into_iter().map(|(lift, _)| lift).collect()
+    standing(data, &Frame::of(day), rides.iter().map(|r| r.lift).collect(), of_resort).0.into_iter().map(|(lift, _)| lift).collect()
 }
 
 /// A liftradar resort's lifts (`lr`, <country>/<id>), seen on its own with no day: every one still
 /// running, each once, in the units of `origin` and `unit_m`
 /// (as a day's meta has them) at latitude `lat`.
 pub fn lifts_of_resort(data: &SkiData, lr: &str, origin: Point2, unit_m: f64, lat: f64) -> Vec<ResortLift> {
-    lifts_and_info_of_resort(data, lr, &Frame::at(origin, unit_m, lat)).into_iter().map(|(lift, _)| lift).collect()
+    lifts_and_info_of_resort(data, lr, &Frame::at(origin, unit_m, lat)).0.into_iter().map(|(lift, _)| lift).collect()
 }
 
-/// As lifts_of_resort, in `frame`'s units, with what the map says of each for a page to show.
-pub(super) fn lifts_and_info_of_resort(data: &SkiData, lr: &str, frame: &Frame) -> Vec<(ResortLift, LiftInfo)> {
+/// As lifts_of_resort, in `frame`'s units, with what the map says of each for a page to show; and the twins drawn
+/// as one of them.
+pub(super) fn lifts_and_info_of_resort(data: &SkiData, lr: &str, frame: &Frame) -> (Vec<(ResortLift, LiftInfo)>, Vec<TwinLift>) {
     standing(data, frame, Vec::new(), Box::new(|lift: &SkiLift| lift.lr.as_deref() == Some(lr)))
 }
 
-/// The lifts `of_resort`, but not those `taken` nor their twins, each with what the map says of it.
+/// The lifts `of_resort`, but not those `taken` nor their twins, each with what the map says of it; and the twins
+/// of those drawn here, each with what the map says of it and the lift it's drawn as.
 fn standing(
     data: &SkiData,
     frame: &Frame,
     mut taken: Vec<usize>,
     of_resort: Box<dyn Fn(&SkiLift) -> bool + '_>,
-) -> Vec<(ResortLift, LiftInfo)> {
+) -> (Vec<(ResortLift, LiftInfo)>, Vec<TwinLift>) {
     let lifts = &data.lifts;
     let ends = |k: usize| {
         let (b, t) = (lifts[k].bottom(), lifts[k].top());
@@ -297,7 +299,21 @@ fn standing(
         let ([a0, a1], [b0, b1]) = (ends(a), ends(b));
         lift_kind(lifts[a].kind.as_deref()) == lift_kind(lifts[b].kind.as_deref()) && apart(a0, b0) <= TWIN_M && apart(a1, b1) <= TWIN_M
     };
+    let info_of = |lift: &SkiLift, c: &[Vec<f64>]| {
+        let rise = match (c[0].get(2), c[c.len() - 1].get(2)) {
+            (Some(a), Some(b)) => Some(js_round(b - a)),
+            _ => None,
+        };
+        LiftInfo {
+            name: lift.name.clone(),
+            reference: lift.reference.clone(),
+            length_m: js_round(length_of(c, frame)),
+            rise_m: rise,
+            duration_s: lift.duration.filter(|&d| d > 0.0),
+        }
+    };
     let mut out: Vec<(ResortLift, LiftInfo)> = Vec::new();
+    let mut twin_lifts: Vec<TwinLift> = Vec::new();
     // Which of `out` each lift taken here is drawn as: a twin's or a piece's item goes with it.
     let mut drawn_as: Vec<(usize, usize)> = Vec::new();
     for (k, lift) in lifts.iter().enumerate() {
@@ -310,6 +326,14 @@ fn standing(
                 let drawn = &mut out[o].0;
                 push_new(&mut drawn.items, lift.item.as_ref());
                 push_new(&mut drawn.resorts, lift.lr.as_ref());
+                if t != k {
+                    twin_lifts.push(TwinLift {
+                        drawn_as: o,
+                        line: lift.c.iter().map(|p| frame.local(p[0], p[1])).collect(),
+                        facts: facts_of(lift, frame),
+                        info: info_of(lift, &lift.c),
+                    });
+                }
             }
             continue;
         }
@@ -324,17 +348,7 @@ fn standing(
         taken.extend(pieces);
         let id = lift.osm.clone().unwrap_or_else(|| format!("resort-lift-{k}"));
         let line = [frame.local(c[0][0], c[0][1]), frame.local(c[c.len() - 1][0], c[c.len() - 1][1])];
-        let rise = match (c[0].get(2), c[c.len() - 1].get(2)) {
-            (Some(a), Some(b)) => Some(js_round(b - a)),
-            _ => None,
-        };
-        let info = LiftInfo {
-            name: lift.name.clone(),
-            reference: lift.reference.clone(),
-            length_m: js_round(length_of(&c, frame)),
-            rise_m: rise,
-            duration_s: lift.duration.filter(|&d| d > 0.0),
-        };
+        let info = info_of(lift, &c);
         let resort_lift = ResortLift {
             kind: lift_kind(lift.kind.as_deref()),
             id,
@@ -348,7 +362,7 @@ fn standing(
         };
         out.push((resort_lift, info));
     }
-    out
+    (out, twin_lifts)
 }
 
 /// `value` at the end of `list`, unless it's none or already there.

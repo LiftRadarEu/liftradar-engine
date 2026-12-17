@@ -431,6 +431,10 @@ struct ResortFrame {
     piste_rings: Vec<Option<Vec<[f64; 3]>>>,
     lifts: Vec<(LiftFacts, LiftInfo)>,
     pistes: Vec<(PisteColour, PisteInfo)>,
+    /// The lifts drawn as one of `lifts` (ResortView::twins): their own lines as `lift_lines`, and what the map
+    /// says of each with the lift it's drawn as, for a phone asking for one by its line (pick_line).
+    twin_lines: Vec<Vec<[f64; 3]>>,
+    twins: Vec<(usize, LiftFacts, LiftInfo)>,
     /// Each lift's kind, whether it runs and whether only as in preparation (ResortView::set_status), for the
     /// ways to a lift.
     lift_kinds: Vec<LiftKind>,
@@ -459,6 +463,16 @@ impl ResortFrame {
     /// What the map says of lift `k`, as a tap on it gives it.
     fn lift_picked(&self, k: usize) -> Picked {
         let (facts, info) = &self.lifts[k];
+        Self::lift_card(k, facts, info)
+    }
+
+    /// What the map says of twin `t` (`twins`), drawn as its lift: picked, that one is marked.
+    fn twin_picked(&self, t: usize) -> Picked {
+        let (k, facts, info) = &self.twins[t];
+        Self::lift_card(*k, facts, info)
+    }
+
+    fn lift_card(k: usize, facts: &LiftFacts, info: &LiftInfo) -> Picked {
         Picked {
             kind: PickedKind::Lift,
             lift: Some(k as u32),
@@ -2019,6 +2033,7 @@ impl Scene {
         let lift_up = cable_height * lift_m * 0.6;
         let lift_lines: Vec<Vec<[f64; 3]>> =
             view.lifts.iter().map(|l| along(if l.path.is_empty() { &l.line } else { &l.path }, lift_up)).collect();
+        let twin_lines: Vec<Vec<[f64; 3]>> = view.twins.iter().map(|t| along(&t.line, lift_up)).collect();
         let piste_lines: Vec<Option<Vec<[f64; 3]>>> = view.pistes.iter().map(|p| p.line.as_ref().map(|l| along(l, 0.0))).collect();
         let piste_rings: Vec<Option<Vec<[f64; 3]>>> = view
             .pistes
@@ -2073,6 +2088,8 @@ impl Scene {
             piste_rings,
             lifts: pick_lifts,
             pistes: pick_pistes,
+            twin_lines,
+            twins: view.twins.iter().map(|t| (t.drawn_as, t.facts.clone(), t.info.clone())).collect(),
             lift_kinds: view.lifts.iter().map(|l| l.kind).collect(),
             lift_open: view.lifts.iter().map(|l| l.open).collect(),
             lift_preparation: view.lifts.iter().map(|l| l.preparation).collect(),

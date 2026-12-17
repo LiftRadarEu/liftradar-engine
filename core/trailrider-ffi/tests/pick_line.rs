@@ -49,13 +49,22 @@ fn a_piste_is_picked_by_its_pieces_not_the_lift_along_it() {
 }
 
 #[test]
-fn a_lift_the_scene_draws_as_one_with_its_twin_picks_that_one() {
+fn a_lift_the_scene_draws_as_one_with_its_twin_marks_that_one_with_its_own_card() {
     let scene = resort("at/hintertux", &[]);
     scene.frame(1.0 / 30.0, 400.0, 800.0);
-    // Olperer 1 and 2, two T-bars ten metres apart, are one lift in the scene: Olperer 2.
-    assert!(scene.route_lifts().iter().all(|l| l.name.as_deref() != Some("Olperer 1")));
+    let drawn = |name: &str| scene.route_lifts().iter().find(|l| l.name.as_deref() == Some(name)).map(|l| l.index);
+    // Olperer 1 and 2, two T-bars ten metres apart, are one lift in the scene: Olperer 2. Asked for by Olperer 1's
+    // line, Olperer 2 is marked, the card Olperer 1's.
+    assert_eq!(drawn("Olperer 1"), None);
     let lift = scene.pick_line(PickedKind::Lift, lines("lifts", "Olperer 1"), 0.0).expect("the lift it's drawn as");
-    assert_eq!(lift.name.as_deref(), Some("Olperer 2"));
+    assert_eq!((lift.name.as_deref(), lift.lift), (Some("Olperer 1"), drawn("Olperer 2")));
+    assert!(!scene.picked_cables().is_empty(), "marked");
+    // So are Fernerhaus and Gletscherbus 2, two gondolas side by side, twenty metres apart: each its own card.
+    assert_eq!(drawn("Fernerhaus"), None);
+    let lift = scene.pick_line(PickedKind::Lift, lines("lifts", "Fernerhaus"), 0.0).expect("the lift it's drawn as");
+    assert_eq!((lift.name.as_deref(), lift.lift), (Some("Fernerhaus"), drawn("Gletscherbus 2")));
+    let lift = scene.pick_line(PickedKind::Lift, lines("lifts", "Gletscherbus 2"), 0.0).expect("the lift");
+    assert_eq!((lift.name.as_deref(), lift.lift), (Some("Gletscherbus 2"), drawn("Gletscherbus 2")));
     // Another, on its own: itself.
     let lift = scene.pick_line(PickedKind::Lift, lines("lifts", "Gletscherbus 3"), 0.0).expect("the lift");
     assert_eq!((lift.kind, lift.name.as_deref()), (PickedKind::Lift, Some("Gletscherbus 3")));

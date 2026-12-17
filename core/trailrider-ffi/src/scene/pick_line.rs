@@ -28,7 +28,9 @@ impl Scene {
     /// camera gliding to see the lines whole above the picture's bottom `covered` (density-independent pixels: what
     /// the phone's card hides); before the first frame, once it's drawn. Of the scene's lines that run along them
     /// (at least ALONG_SHARE of theirs), the one the most of them runs along, and most closely (`best_along`). None,
-    /// and nothing marked or moved, when none of its kind does (or on a day).
+    /// and nothing marked or moved, when none of its kind does (or on a day). A lift the scene draws as one with its
+    /// twin (two gondolas side by side): asked for by its own line, the one drawn is marked, and the card is its own
+    /// (its name and facts, `lift` the one drawn).
     pub fn pick_line(&self, kind: PickedKind, lines: Vec<Vec<LatLon>>, covered: f64) -> Option<Picked> {
         let r = self.resort.as_ref()?;
         let given: Vec<Vec<[f64; 2]>> = lines
@@ -37,6 +39,14 @@ impl Scene {
             .filter(|line| !line.is_empty())
             .collect();
         let k = best_along(r, kind, &given)?;
+        // A lift's twin (past the lifts: twin_lines) is drawn as its lift: that one marked, the twin's facts told.
+        let twin = (kind == PickedKind::Lift).then(|| k.checked_sub(r.lift_lines.len())).flatten();
+        let card = match (kind, twin) {
+            (PickedKind::Lift, Some(t)) => r.twin_picked(t),
+            (PickedKind::Lift, None) => r.lift_picked(k),
+            (PickedKind::Piste, _) => r.piste_picked(k),
+        };
+        let k = card.lift.map_or(k, |lift| lift as usize);
         self.mark(Some((kind, k)));
         let points: Vec<[f64; 3]> = given.iter().flatten().map(|&[x, z]| [x, r.ground(x, z), z]).collect();
         let mut live = self.live();
@@ -46,14 +56,12 @@ impl Scene {
             see(&mut live, r, &points, covered, Framing::Picked);
         }
         drop(live);
-        Some(match kind {
-            PickedKind::Lift => r.lift_picked(k),
-            PickedKind::Piste => r.piste_picked(k),
-        })
+        Some(card)
     }
 }
 
-/// Of the scene's lifts (or pistes, their lines and areas), the one `given` (lines of `x`, `z` points) runs along
+/// Of the scene's lifts and their twins (an index past the lifts a twin's), or of its pistes (their lines and areas),
+/// the one `given` (lines of `x`, `z` points) runs along
 /// most and most closely, of those running along it; of the pistes, of the run (its pieces of one name, number and
 /// colour, as a tap marks them) the most of `given` runs along: a piste in pieces of two colours on the map is the
 /// colour most of it is. None when no one runs along it.
@@ -86,7 +94,7 @@ fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Opt
         Some(samples.iter().map(|&p| if area && holds(line, p) { 1.0 } else { nearness(off(line, p)) }).collect())
     };
     let near: Vec<Option<Vec<f64>>> = match kind {
-        PickedKind::Lift => r.lift_lines.iter().map(|l| on_line(&flat(l), false)).collect(),
+        PickedKind::Lift => r.lift_lines.iter().chain(&r.twin_lines).map(|l| on_line(&flat(l), false)).collect(),
         PickedKind::Piste => r
             .piste_lines
             .iter()

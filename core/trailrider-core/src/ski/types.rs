@@ -369,6 +369,18 @@ pub struct ResortLift {
     pub preparation: bool,
 }
 
+/// A lift drawn as another, its twin (of a kind, both stations within a few metres: two gondolas side by side):
+/// what the map says of it and its own line, for a phone asking for it by that line (Scene::pick_line).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TwinLift {
+    /// The lift it's drawn as, in its resort's lifts.
+    pub drawn_as: usize,
+    /// Its own line, bottom first, in the samples' units.
+    pub line: Vec<Point2>,
+    pub facts: LiftFacts,
+    pub info: LiftInfo,
+}
+
 /// What the map says of a lift for a page to show when it's picked (a resort seen on its own):
 /// its name and number on the signs, how long it is (with the climb) and how far up it goes, in
 /// metres, and its ride time, where the map has them. Its type, seats and capacity are its LiftFacts.
