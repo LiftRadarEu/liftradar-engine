@@ -35,6 +35,8 @@ import javax.microedition.khronos.opengles.GL10
 class DayRenderer(
     private val scene: Scene,
     private val density: Float,
+    /** Asks for the next frame, after the first one only clears (a view drawn when dirty; one drawn on and on needs none). */
+    private val again: () -> Unit = {},
     private val onFrame: (Frame) -> Unit,
 ) : GLSurfaceView.Renderer {
     private val fantasy = scene.world() == World.FANTASY
@@ -168,7 +170,24 @@ class DayRenderer(
     private var last = 0L
     private val perf = Perf()
 
+    /**
+     * Whether the scene is on the GPU (its shaders, textures and meshes), done in the frame after a fresh surface's
+     * first: GLSurfaceView's main thread waits in surfaceChanged till that first frame is drawn, and the upload takes
+     * seconds for a big resort, a frozen screen (and its back button) meanwhile. That first frame only clears; the
+     * upload then goes in steps ([setUp]), as leaving the view waits for the frame being drawn to end.
+     */
+    private var set = false
+    private var cleared = false
+    private var steps: Iterator<Unit>? = null
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        set = false
+        cleared = false
+        steps = null
+    }
+
+    /** Puts the scene on the GPU a step at a time, one a frame: the wait to close the view is a step's at most. */
+    private fun setUp() = sequence {
         shadow = Program(GeneratedShaders.Shadow.FULL_SCREEN, GeneratedShaders.Shadow.SHADOW_FRAGMENT)
         shadowBuffer = UniformBuffer(shadowParams.floats.size)
         // The land and the realistic map's sky, from shared/shaders/terrain.wgsl: a fragment shader a style.
@@ -200,6 +219,7 @@ class DayRenderer(
         skyProgram = Program(GeneratedShaders.Terrain.SKY_VERTEX, GeneratedShaders.Terrain.SKY_FRAGMENT)
         empty = newVertexArray()
 
+        yield(Unit)
         // The land, and its light map at twice the grid's resolution.
         val land = scene.terrain()
         n = land.n.toInt()
@@ -207,19 +227,24 @@ class DayRenderer(
         heights = floatTexture(n, n, 1, direct(land.heights))
         topHeight = direct(land.heights).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { b -> (0 until b.limit()).maxOfOrNull { b[it] } ?: 0f }
         gridIndices = gridIndices(n)
+        yield(Unit)
         snowNames = SnowNames.of(scene)
+        yield(Unit)
         lightSize = 2 * (n - 1)
         lightSun.forEach { it.fill(Float.NaN) }
         nextStrip = 0
         light = colorTexture(lightSize, lightSize)
         lightFb = framebufferFor(light)
+        yield(Unit)
         tracks = colorTexture(TRACKS_SIZE, TRACKS_SIZE)
         tracksFb = framebufferFor(tracks)
         map = mapTexture()
+        yield(Unit)
         // A fresh surface: what's marked is fetched again with the first frame.
         picked = colorTexture(1, 1, black())
         pickedCables = null
         marked = -1L
+        yield(Unit)
         // The realistic map's: the core's texture over the land, and its repeating detail tile, mipmapped.
         val lookBytes = scene.terrainLook()
         look = if (lookBytes != null) colorTexture(n, n, direct(lookBytes)) else colorTexture(1, 1, direct(byteArrayOf(-1, -128, -128, 0)))
@@ -239,6 +264,7 @@ class DayRenderer(
             detail = colorTexture(1, 1, direct(byteArrayOf(-128, -128, -128, 0)))
         }
 
+        yield(Unit)
         points = dataTexture(scene.points())
         val runBytes = ByteBuffer.allocate(maxOf(1, runs.size) * 16).order(ByteOrder.LITTLE_ENDIAN)
         runs.forEach { runBytes.putFloat(it.offset.toFloat()).putFloat(it.count.toFloat()).putFloat(it.start).putFloat(0f) }
@@ -251,11 +277,17 @@ class DayRenderer(
             // Kept here: each frame uploads those in view (drawLayer).
             val floats = direct(layer.instances).asFloatBuffer().let { b -> FloatArray(b.remaining()).also { b.get(it) } }
             layers += Layer(mesh, far, layer.sizing, floats)
+            yield(Unit)
         }
-        scene.chairMeshes().forEach { meshOf(it); farMeshOf(it) }
+        for (chair in scene.chairMeshes()) {
+            meshOf(chair)
+            farMeshOf(chair)
+            yield(Unit)
+        }
         cables = cableMesh(scene.cables())
         cableColor = scene.cableColor().toFloatArray()
 
+        yield(Unit)
         val info = scene.figure()
         figureMesh = upload(info.mesh)
         figureBones = info.bones.toInt()
@@ -293,6 +325,22 @@ class DayRenderer(
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (!set) {
+            val step = steps ?: setUp().iterator().takeIf { cleared }
+            steps = step
+            cleared = true
+            if (step == null || step.hasNext()) {
+                step?.next()
+                // The sky's pale blue, under whatever the app shows while it loads.
+                glBindFramebuffer(GL_FRAMEBUFFER, 0)
+                glViewport(0, 0, width, height)
+                glClearColor(0.84f, 0.88f, 0.93f, 1f)
+                glClear(GL_COLOR_BUFFER_BIT)
+                again()
+                return
+            }
+            set = true
+        }
         perf.begin()
         val now = System.nanoTime()
         val dt = if (last == 0L) 0.0 else (now - last) / 1e9
@@ -334,6 +382,12 @@ class DayRenderer(
      * `timeS` is the clock the land's shimmer runs on, in seconds.
      */
     fun draw(f: Frame, timeS: Float) {
+        // Drawn without onDrawFrame (a video's surface, VideoRecorder): the scene put on the GPU at once.
+        if (!set) {
+            (steps ?: setUp().iterator()).forEach { }
+            steps = null
+            set = true
+        }
         if (f.marked.toLong() != marked) mark(f.marked.toLong())
         val wDp = width / density
         val hDp = height / density
