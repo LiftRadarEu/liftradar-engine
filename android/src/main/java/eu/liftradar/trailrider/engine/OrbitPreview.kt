@@ -95,7 +95,7 @@ fun OrbitPreview(
                         var shownYou: YouOnScreen? = null
                         var shownEnd: RouteEndOnScreen? = null
                         val redraw = Runnable { requestRender() }
-                        setRenderer(DayRenderer(scene, density) { f ->
+                        setRenderer(DayRenderer(scene, density, again = { requestRender() }) { f ->
                             // Drawn again at once while the camera moves; while it stands still only the chairs
                             // go round, STILL_MS later is smooth enough for them (Frame's still), till a finger moves it.
                             if (f.still) {
