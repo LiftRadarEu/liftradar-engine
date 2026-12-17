@@ -168,34 +168,45 @@ struct OrbitPreview: UIViewRepresentable {
         let names = MapLabelsView(frame: view.bounds)
         names.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(names)
+        // The renderer made off the main thread: it puts the scene on the GPU (its shaders, textures and meshes), a
+        // second or more for a big resort, the screen (its back button too) frozen meanwhile were it made here. The
+        // view draws once it's there (its delegate), onDrawn after its first frame as before.
         if let device = view.device {
             var drawn = false
             let onDrawn = onDrawn
-            c.renderer = DayRenderer(scene: scene, device: device) { [weak names, weak view] f in
-                // While the camera stands still only the chairs go round: stillFps is smooth enough for them
-                // (Frame's still), till a finger or a glide moves it.
-                let fps = f.still ? Self.stillFps : Self.movingFps
-                if let view, view.preferredFramesPerSecond != fps {
-                    if Thread.isMainThread { view.preferredFramesPerSecond = fps } else { DispatchQueue.main.async { view.preferredFramesPerSecond = fps } }
-                }
-                let (labels, you, end) = (f.labels, f.you, f.routeEnd)
-                if Thread.isMainThread {
-                    names?.labels = labels
-                    names?.you = you
-                    names?.routeEnd = end
-                } else {
-                    DispatchQueue.main.async {
+            let scene = scene
+            DispatchQueue.global(qos: .userInitiated).async { [weak c, weak view, weak names] in
+                guard c != nil, view != nil else { return }
+                let renderer = DayRenderer(scene: scene, device: device) { [weak names, weak view] f in
+                    // While the camera stands still only the chairs go round: stillFps is smooth enough for them
+                    // (Frame's still), till a finger or a glide moves it.
+                    let fps = f.still ? Self.stillFps : Self.movingFps
+                    if let view, view.preferredFramesPerSecond != fps {
+                        if Thread.isMainThread { view.preferredFramesPerSecond = fps } else { DispatchQueue.main.async { view.preferredFramesPerSecond = fps } }
+                    }
+                    let (labels, you, end) = (f.labels, f.you, f.routeEnd)
+                    if Thread.isMainThread {
                         names?.labels = labels
                         names?.you = you
                         names?.routeEnd = end
+                    } else {
+                        DispatchQueue.main.async {
+                            names?.labels = labels
+                            names?.you = you
+                            names?.routeEnd = end
+                        }
                     }
+                    guard !drawn else { return }
+                    drawn = true
+                    DispatchQueue.main.async { onDrawn?() }
                 }
-                guard !drawn else { return }
-                drawn = true
-                DispatchQueue.main.async { onDrawn?() }
+                DispatchQueue.main.async {
+                    guard let c, let view else { return }
+                    c.renderer = renderer
+                    view.delegate = renderer
+                }
             }
         }
-        view.delegate = c.renderer
         c.onPick = onPick
         c.onMove = onMove
         view.onMove = onMove
