@@ -76,7 +76,7 @@ dependencyResolutionManagement {
         mavenCentral()
         ivy {
             name = "liftradar-engine"
-            url = uri("https://github.com/mironiasty/liftradar-engine/releases/download")
+            url = uri("https://github.com/LiftRadarEu/liftradar-engine/releases/download")
             patternLayout { artifact("v[revision]/[artifact]-[revision](-[classifier]).[ext]") }
             metadataSources { gradleMetadata() }
             content { includeModule("eu.liftradar", "engine") }
@@ -87,7 +87,7 @@ dependencyResolutionManagement {
 
 and `implementation("eu.liftradar:engine:<version>")` in the app. The `.module` file brings Compose and JNA along.
 
-**Web**: `npm install https://github.com/mironiasty/liftradar-engine/releases/download/v<version>/liftradar-engine-web-<version>.tgz`.
+**Web**: `npm install https://github.com/LiftRadarEu/liftradar-engine/releases/download/v<version>/liftradar-engine-web-<version>.tgz`.
 The package is TypeScript, built by the app's Vite with `unplugin-typegpu` and `vite-plugin-wasm`; `@liftradar/engine`
 is the player (typed by `src/animation-api.d.ts`), and `@liftradar/engine/animation/*`, `/core/*`, `/core/ski`,
 `/viewer`, `/wasm` and `/look.json` the parts an app reaches for itself.
