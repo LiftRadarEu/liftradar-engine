@@ -552,45 +552,61 @@ impl Scene {
         if points.is_empty() {
             return false;
         }
-        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for p in &points {
-            lo = [lo[0].min(p[0]), lo[1].min(p[2])];
-            hi = [hi[0].max(p[0]), hi[1].max(p[2])];
-        }
-        let at = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-        // The whole way also turned to lie along the picture's height, looking up the land; a leg as it is.
-        let yaw = if leg.is_none() { whole_way_yaw(&points).map(|yaw| nearest_turn(live.cam.yaw, yaw)) } else { None };
-        // A long way also from further above.
-        let spread = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
-        let pitch = leg.is_none().then(|| whole_way_pitch(spread, live.cam.pitch, r.pitch)).filter(|&p| p > live.cam.pitch);
-        let (w, h) = if live.size.0 > 0.0 { live.size } else { (400.0, 800.0) };
-        // Fitted in what the card leaves of the picture (at least a third of it), then the target moved so
-        // the way is in the middle of that: as a finger moving the land up by half what's hidden.
-        let covered = covered.clamp(0.0, h * 2.0 / 3.0);
-        let seen = h - covered;
-        let view = View {
-            target: [at[0], r.ground(at[0], at[1]), at[1]],
-            yaw: yaw.unwrap_or(live.cam.yaw),
-            pitch: pitch.unwrap_or(live.cam.pitch),
-            ..live.cam
-        };
-        let first = live.first_distance;
-        // Fitted to the whole picture, then back by as much as the card takes of its height (the camera's
-        // angle is the picture's height, so a shorter picture can't be fitted as one of its own), and a
-        // little more round the whole way so its start and end are seen with what's round them.
-        let room = if leg.is_some() { 1.0 } else { WHOLE_ROOM };
-        let fitted = fit_distance(&view, &points, w, h) * h / seen.max(1.0) * room;
-        let closest = if leg.is_some() { 0.08 } else { 0.2 };
-        let distance = if first > 0.0 { fitted.clamp(first * closest, first * 4.0) } else { fitted };
-        // The land seen more from above moves further up the picture for each metre: less of it.
-        let k = distance / h.max(1.0) * covered / 2.0 * r.pitch.sin() / view.pitch.sin().max(0.1);
-        let (sin, cos) = view.yaw.sin_cos();
-        let at = [at[0] + k * sin, at[1] + k * cos];
-        live.touched = true;
-        live.glide = None;
-        live.fly = Some(Fly { at, distance: Some(distance), yaw, pitch });
+        see(&mut live, r, &points, covered, if leg.is_none() { Framing::Whole } else { Framing::Leg });
         true
     }
+}
+
+/// How `see` frames its points: a whole way (turned along the picture, a long one from further above, with
+/// room round it), a leg of one as it is, or a lift or piste picked (as it is, with room round it).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Framing {
+    Whole,
+    Leg,
+    Picked,
+}
+
+/// The camera glides to see `points` (`x`, `y`, `z`) whole as `framing` says, in the picture above its bottom
+/// `covered` (density-independent pixels: what the phone's card hides).
+pub(super) fn see(live: &mut Live, r: &ResortFrame, points: &[[f64; 3]], covered: f64, framing: Framing) {
+    let whole = framing == Framing::Whole;
+    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+    for p in points {
+        lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+    }
+    let at = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    // The whole way also turned to lie along the picture's height, looking up the land; a leg as it is.
+    let yaw = if whole { whole_way_yaw(points).map(|yaw| nearest_turn(live.cam.yaw, yaw)) } else { None };
+    // A long way also from further above.
+    let spread = (hi[0] - lo[0]).hypot(hi[1] - lo[1]);
+    let pitch = whole.then(|| whole_way_pitch(spread, live.cam.pitch, r.pitch)).filter(|&p| p > live.cam.pitch);
+    let (w, h) = if live.size.0 > 0.0 { live.size } else { (400.0, 800.0) };
+    // Fitted in what the card leaves of the picture (at least a third of it), then the target moved so
+    // the way is in the middle of that: as a finger moving the land up by half what's hidden.
+    let covered = covered.clamp(0.0, h * 2.0 / 3.0);
+    let seen = h - covered;
+    let view = View {
+        target: [at[0], r.ground(at[0], at[1]), at[1]],
+        yaw: yaw.unwrap_or(live.cam.yaw),
+        pitch: pitch.unwrap_or(live.cam.pitch),
+        ..live.cam
+    };
+    let first = live.first_distance;
+    // Fitted to the whole picture, then back by as much as the card takes of its height (the camera's
+    // angle is the picture's height, so a shorter picture can't be fitted as one of its own), and a
+    // little more round the whole way, or a lift or piste picked, so its ends are seen with what's round them.
+    let room = if framing == Framing::Leg { 1.0 } else { WHOLE_ROOM };
+    let fitted = fit_distance(&view, points, w, h) * h / seen.max(1.0) * room;
+    let closest = if whole { 0.2 } else { 0.08 };
+    let distance = if first > 0.0 { fitted.clamp(first * closest, first * 4.0) } else { fitted };
+    // The land seen more from above moves further up the picture for each metre: less of it.
+    let k = distance / h.max(1.0) * covered / 2.0 * r.pitch.sin() / view.pitch.sin().max(0.1);
+    let (sin, cos) = view.yaw.sin_cos();
+    let at = [at[0] + k * sin, at[1] + k * cos];
+    live.touched = true;
+    live.glide = None;
+    live.fly = Some(Fly { at, distance: Some(distance), yaw, pitch });
 }
 
 /// Further than this off every leg of the way (metres on the flat), the phone isn't on it.

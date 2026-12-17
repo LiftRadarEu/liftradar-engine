@@ -10,9 +10,11 @@ use std::f64::consts::PI;
 use std::sync::Mutex;
 
 mod ground_names;
+mod pick_line;
 mod route;
 mod you;
 use ground_names::{GlyphAtlas, GroundText};
+pub use pick_line::LatLon;
 pub use route::{
     LegKind, RouteAnswer, RouteEndOnScreen, RouteFrom, RouteHardest, RouteKind, RouteLeg, RouteLift, RouteOptions, RouteProblem, RouteWay,
 };
@@ -325,6 +327,9 @@ struct Live {
     /// ... and as the land shows it (you::YouState).
     you_state: Option<you::YouState>,
     fly: Option<Fly>,
+    /// A resort on its own: a lift or piste picked by its line (`pick_line`) before the first frame: its points and
+    /// what the card hides, for the camera to see it once the first frame has set the view.
+    see_first: Option<(Vec<[f64; 3]>, f64)>,
     /// A resort on its own: how much of the picture's bottom the phone's card hides (`set_covered`), density-
     /// independent pixels; the place `orbit_look_at` and `orbit_locate` glide to is in the middle above it.
     covered: f64,
@@ -451,6 +456,47 @@ impl ResortFrame {
     }
 
     /// Where a place in degrees is in the scene (x, z), if it's on the land.
+    /// What the map says of lift `k`, as a tap on it gives it.
+    fn lift_picked(&self, k: usize) -> Picked {
+        let (facts, info) = &self.lifts[k];
+        Picked {
+            kind: PickedKind::Lift,
+            lift: Some(k as u32),
+            name: info.name.clone(),
+            reference: info.reference.clone(),
+            lift_type: facts.lift_type.clone(),
+            seats: facts.seats,
+            capacity: facts.capacity,
+            bubble: facts.bubble,
+            colour: None,
+            difficulty: None,
+            length_m: Some(info.length_m),
+            rise_m: info.rise_m,
+            duration_s: info.duration_s,
+        }
+    }
+
+    /// What the map says of piste `k`, as a tap on it gives it: its length the longest way down its run's pieces.
+    fn piste_picked(&self, k: usize) -> Picked {
+        let (colour, info) = &self.pistes[k];
+        let run = piste_run(&self.piste_shapes, &self.piste_infos, &self.piste_lines, k);
+        Picked {
+            kind: PickedKind::Piste,
+            lift: None,
+            name: info.name.clone(),
+            reference: info.reference.clone(),
+            lift_type: None,
+            seats: None,
+            capacity: None,
+            bubble: false,
+            colour: Some(colour.as_str().to_owned()),
+            difficulty: info.difficulty.clone(),
+            length_m: run.down_m.or(info.length_m),
+            rise_m: None,
+            duration_s: None,
+        }
+    }
+
     fn on_land(&self, lat: f64, lon: f64) -> Option<[f64; 2]> {
         if !lat.is_finite() || !lon.is_finite() {
             return None;
@@ -713,6 +759,7 @@ impl Scene {
                 hold: Hold::default(),
                 touched: false,
                 first_distance: 0.0,
+                see_first: None,
                 drawn: None,
                 glide: None,
                 hour: look::number(&["resort", "hour"]),
@@ -1495,22 +1542,7 @@ impl Scene {
         let lift = nearest(&mut r.lift_lines.iter().enumerate().map(|(k, l)| (k, distance(l))), PICK_LIFT_PX);
         if let Some(k) = lift {
             self.mark(Some((PickedKind::Lift, k)));
-            let (facts, info) = &r.lifts[k];
-            return Some(Picked {
-                kind: PickedKind::Lift,
-                lift: Some(k as u32),
-                name: info.name.clone(),
-                reference: info.reference.clone(),
-                lift_type: facts.lift_type.clone(),
-                seats: facts.seats,
-                capacity: facts.capacity,
-                bubble: facts.bubble,
-                colour: None,
-                difficulty: None,
-                length_m: Some(info.length_m),
-                rise_m: info.rise_m,
-                duration_s: info.duration_s,
-            });
+            return Some(r.lift_picked(k));
         }
         let inside = |ring: &[[f64; 3]]| -> bool {
             let points: Vec<Option<(f64, f64)>> = ring.iter().map(project).collect();
@@ -1532,24 +1564,7 @@ impl Scene {
         let piste = nearest(&mut r.piste_lines.iter().enumerate().filter_map(|(k, l)| l.as_ref().map(|l| (k, distance(l)))), PICK_PISTE_PX)
             .or_else(|| r.piste_rings.iter().position(|ring| ring.as_ref().is_some_and(|ring| inside(ring))));
         self.mark(piste.map(|k| (PickedKind::Piste, k)));
-        let piste = piste?;
-        let (colour, info) = &r.pistes[piste];
-        let run = piste_run(&r.piste_shapes, &r.piste_infos, &r.piste_lines, piste);
-        Some(Picked {
-            kind: PickedKind::Piste,
-            lift: None,
-            name: info.name.clone(),
-            reference: info.reference.clone(),
-            lift_type: None,
-            seats: None,
-            capacity: None,
-            bubble: false,
-            colour: Some(colour.as_str().to_owned()),
-            difficulty: info.difficulty.clone(),
-            length_m: run.down_m.or(info.length_m),
-            rise_m: None,
-            duration_s: None,
-        })
+        Some(r.piste_picked(piste?))
     }
 
     /// A resort on its own: what was picked is no longer marked (as a tap on nothing does), for when its
@@ -2127,6 +2142,7 @@ impl Scene {
                 hold: Hold::default(),
                 touched: false,
                 first_distance: 0.0,
+                see_first: None,
                 drawn: None,
                 glide: None,
                 hour: look::number(&["resort", "hour"]),
@@ -2159,6 +2175,9 @@ impl Scene {
             live.wide.distance = fit_distance(&live.wide, &r.framed, w, h);
             live.wide_distance = live.wide.distance;
             live.size = (w, h);
+            if let Some((points, covered)) = live.see_first.take() {
+                route::see(live, r, &points, covered, route::Framing::Picked);
+            }
         }
         live.real += dt;
         live.sway += dt;
