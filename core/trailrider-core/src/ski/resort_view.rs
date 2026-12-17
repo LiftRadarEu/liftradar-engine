@@ -7,7 +7,7 @@ use super::data::ZOOM;
 use super::geo::Frame;
 use super::lift_match::lifts_and_info_of_resort;
 use super::pistes::pistes_of_resort;
-use super::types::{LiftInfo, Piste, PisteInfo, Point2, ResortLift};
+use super::types::{LiftInfo, Piste, PisteInfo, Point2, ResortLift, TwinLift};
 use crate::DayMeta;
 use crate::earth::to_mercator;
 use crate::plan::{ResortLand, plan_resort};
@@ -82,6 +82,9 @@ pub struct ResortView {
     pub pistes: Vec<Piste>,
     pub lift_info: Vec<LiftInfo>,
     pub piste_info: Vec<PisteInfo>,
+    /// The lifts drawn as one of `lifts`, their twin, for a phone asking for one by its line.
+    #[serde(skip)]
+    pub twins: Vec<TwinLift>,
 }
 
 /// A liftradar resort's details file (`json/<country>/<id>.details.json`), as far as the lifts' statuses go.
@@ -180,7 +183,8 @@ impl ResortView {
 pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option<ResortView> {
     let land = plan_resort(&place.outline, margin_m)?;
     let frame = Frame::at(land.origin, land.unit_m, land.lat);
-    let (lifts, lift_info) = lifts_and_info_of_resort(data, &place.id, &frame).into_iter().unzip();
+    let (lifts, twins) = lifts_and_info_of_resort(data, &place.id, &frame);
+    let (lifts, lift_info) = lifts.into_iter().unzip();
     let (pistes, piste_info) = pistes_of_resort(&frame, &data.runs, &place.id).into_iter().unzip();
     Some(ResortView {
         name: place.name.clone(),
@@ -190,6 +194,7 @@ pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option
         pistes,
         lift_info,
         piste_info,
+        twins,
     })
 }
 
@@ -222,6 +227,7 @@ mod tests {
             pistes: Vec::new(),
             lift_info: Vec::new(),
             piste_info: Vec::new(),
+            twins: Vec::new(),
         }
     }
 
