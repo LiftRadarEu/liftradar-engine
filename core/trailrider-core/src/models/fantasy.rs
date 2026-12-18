@@ -19,7 +19,7 @@ use std::f64::consts::PI;
 const AS_DRAWN: Vec3 = [0.0, 0.0, 0.0];
 
 /// A roof of two slabs from eaves at `eave_y`, `half_depth` out from the middle, up to a ridge along x.
-fn slab_roof(s: Shapes, half_width: f64, half_depth: f64, eave_y: f64, ridge_y: f64, color: Color, thick: f64) {
+pub(super) fn slab_roof(s: Shapes, half_width: f64, half_depth: f64, eave_y: f64, ridge_y: f64, color: Color, thick: f64) {
     let slope = (ridge_y - eave_y).atan2(half_depth);
     let length = super::shapes::hypot(&[ridge_y - eave_y, half_depth]) + thick * 0.7;
     for side in [-1.0, 1.0] {
@@ -593,7 +593,7 @@ pub fn ridden_rope_cabin() -> Mesh {
 }
 
 /// The T-bar in wood: a spool of rope in iron cheeks, a staff for the stem, a pole wrapped in leather.
-const WOODEN_T_BAR: TBarColors = TBarColors {
+pub(super) const WOODEN_T_BAR: TBarColors = TBarColors {
     grip: "timber",
     drum: "deadWood",
     hub: "stoneDark",

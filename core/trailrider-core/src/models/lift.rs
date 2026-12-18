@@ -361,7 +361,7 @@ fn draw_gondola(s: Shapes, skis: bool) {
     }
 }
 
-const STEEL_T_BAR: TBarColors =
+pub(super) const STEEL_T_BAR: TBarColors =
     TBarColors { grip: "wheel", drum: "tbar", hub: "steel", strap: "wheel", stem: "tbar", sleeve: "gear", bar: "tbar", pad: "gear" };
 
 pub fn chair() -> Mesh {

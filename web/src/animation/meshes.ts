@@ -85,6 +85,82 @@ export const ROPE_GONDOLA_LIFT: LiftKit = { ...ROPE_CHAIR_LIFT, pylon: 'stonePie
 /** The rope lift with wooden T-bars on single posts, the T-bar's counterpart. */
 export const ROPE_T_BAR_LIFT: LiftKit = { ...ROPE_CHAIR_LIFT, pylon: 'ropePost', chair: 'ropeTBar', riddenChair: 'riddenRopeTBar' };
 
+/**
+ * The cartoon world's other kinds, each to its realistic counterpart's measurements. A rope tow's `chair` is
+ * never drawn (it carries only you); a magic carpet's are the ribs on its belt; a tramway's and a funicular's
+ * cars carry you unseen, so their ridden car is the empty one.
+ */
+const PLATTER_LIFT: LiftKit = { ...T_BAR_LIFT, chair: 'platter', riddenChair: 'riddenPlatter' };
+const J_BAR_LIFT: LiftKit = { ...T_BAR_LIFT, chair: 'jBar', riddenChair: 'riddenJBar' };
+const ROPE_TOW: LiftKit = {
+  ...STEEL_LIFT,
+  pylon: 'towPost',
+  station: 'towStation',
+  middleStation: 'towMiddleStation',
+  chair: 'tBar',
+  riddenChair: 'riddenTow',
+};
+const CARPET: LiftKit = {
+  ...STEEL_LIFT,
+  pylon: 'carpet',
+  station: 'carpetStation',
+  middleStation: 'carpetMiddleStation',
+  chair: 'carpetRib',
+  riddenChair: 'riddenCarpet',
+};
+const TRAM: LiftKit = {
+  ...STEEL_LIFT,
+  pylon: 'tramTower',
+  station: 'tramStation',
+  middleStation: 'tramStation',
+  chair: 'tramCabin',
+  riddenChair: 'tramCabin',
+};
+const FUNICULAR: LiftKit = {
+  ...STEEL_LIFT,
+  pylon: 'track',
+  station: 'railStation',
+  middleStation: 'railStation',
+  chair: 'funicularCar',
+  riddenChair: 'funicularCar',
+};
+
+/** The fantasy world's, as the cartoon one's: on spools of rope, forked stakes, a belt of planks, a timber cabin, a wooden car. */
+const ROPE_PLATTER_LIFT: LiftKit = { ...ROPE_T_BAR_LIFT, chair: 'ropePlatter', riddenChair: 'riddenRopePlatter' };
+const ROPE_J_BAR_LIFT: LiftKit = { ...ROPE_T_BAR_LIFT, chair: 'ropeJBar', riddenChair: 'riddenRopeJBar' };
+const ROPE_ROPE_TOW: LiftKit = {
+  ...ROPE_CHAIR_LIFT,
+  pylon: 'ropeTowPost',
+  station: 'ropeTowStation',
+  middleStation: 'ropeTowMiddleStation',
+  chair: 'ropeTBar',
+  riddenChair: 'riddenRopeTow',
+};
+const PLANK_BELT: LiftKit = {
+  ...ROPE_CHAIR_LIFT,
+  pylon: 'plankBelt',
+  station: 'plankBeltStation',
+  middleStation: 'plankBeltMiddleStation',
+  chair: 'plankBeltSlat',
+  riddenChair: 'riddenPlankBelt',
+};
+const ROPE_TRAM: LiftKit = {
+  ...ROPE_CHAIR_LIFT,
+  pylon: 'ropeTramTower',
+  station: 'ropeTramStation',
+  middleStation: 'ropeTramStation',
+  chair: 'ropeTramCabin',
+  riddenChair: 'ropeTramCabin',
+};
+const WOODEN_FUNICULAR: LiftKit = {
+  ...ROPE_CHAIR_LIFT,
+  pylon: 'woodenTrack',
+  station: 'woodenRailStation',
+  middleStation: 'woodenRailStation',
+  chair: 'woodenCar',
+  riddenChair: 'woodenCar',
+};
+
 export type { LiftType };
 
 /** Each kind of lift in each world, the one a counterpart of the other. */
@@ -140,23 +216,30 @@ const REAL_FUNICULAR: LiftKit = {
   riddenChair: 'realFunicularCar',
   rope: false,
 };
-/**
- * The cartoon and fantasy maps draw only the first three kinds (the core turns the others into T-bars
- * there, and a tramway and a funicular into gondolas).
- */
-const asTBars = (tbar: LiftKit, gondola: LiftKit) => ({
-  platter: tbar,
-  jbar: tbar,
-  ropetow: tbar,
-  carpet: tbar,
-  tram: gondola,
-  funicular: gondola,
-});
-
 export type LiftWorld = 'cartoon' | 'fantasy' | 'realistic';
 export const LIFT_KITS: Record<LiftWorld, Record<LiftType, LiftKit>> = {
-  cartoon: { chair: STEEL_LIFT, gondola: GONDOLA_LIFT, tbar: T_BAR_LIFT, ...asTBars(T_BAR_LIFT, GONDOLA_LIFT) },
-  fantasy: { chair: ROPE_CHAIR_LIFT, gondola: ROPE_GONDOLA_LIFT, tbar: ROPE_T_BAR_LIFT, ...asTBars(ROPE_T_BAR_LIFT, ROPE_GONDOLA_LIFT) },
+  cartoon: {
+    chair: STEEL_LIFT,
+    gondola: GONDOLA_LIFT,
+    tbar: T_BAR_LIFT,
+    platter: PLATTER_LIFT,
+    jbar: J_BAR_LIFT,
+    ropetow: ROPE_TOW,
+    carpet: CARPET,
+    tram: TRAM,
+    funicular: FUNICULAR,
+  },
+  fantasy: {
+    chair: ROPE_CHAIR_LIFT,
+    gondola: ROPE_GONDOLA_LIFT,
+    tbar: ROPE_T_BAR_LIFT,
+    platter: ROPE_PLATTER_LIFT,
+    jbar: ROPE_J_BAR_LIFT,
+    ropetow: ROPE_ROPE_TOW,
+    carpet: PLANK_BELT,
+    tram: ROPE_TRAM,
+    funicular: WOODEN_FUNICULAR,
+  },
   realistic: {
     chair: REAL_CHAIR_LIFT,
     gondola: REAL_GONDOLA_LIFT,

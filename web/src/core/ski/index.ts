@@ -24,7 +24,7 @@ const pairs = (flat: Uint32Array): [number, number][] =>
 /** The zoom-10 tiles under the day, with a margin, or none for a route far too big for a ski day. */
 export const tilesFor = (day: Day) => pairs(core.tilesFor(...args(day)));
 
-/** OpenSkiData's lift types as the engine's three kinds of lift; the others go up as chairlifts. */
+/** OpenSkiData's lift types as the engine's kinds of lift; the others go up as chairlifts. */
 export const liftKind = (type: string | undefined) => core.liftKind(type) as LiftKind;
 
 /** A downhill piste's colour on the signs, in its country's convention; none of no known difficulty. */

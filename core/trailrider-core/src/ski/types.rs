@@ -263,18 +263,6 @@ impl LiftKind {
     pub fn shuttles(self) -> bool {
         matches!(self, LiftKind::Tram | LiftKind::Funicular)
     }
-
-    /// What a world with only the first three kinds draws it as (the cartoon and fantasy maps): a
-    /// T-bar for every lift on the snow, a gondola for a tramway and a funicular. None for a magic
-    /// carpet or a funicular nobody rode, left off as they always were.
-    pub fn in_three_kinds(self, ridden: bool) -> Option<LiftKind> {
-        match self {
-            LiftKind::Chair | LiftKind::Gondola | LiftKind::Tbar => Some(self),
-            LiftKind::Carpet | LiftKind::Funicular if !ridden => None,
-            LiftKind::Tram | LiftKind::Funicular => Some(LiftKind::Gondola),
-            _ => Some(LiftKind::Tbar),
-        }
-    }
 }
 
 /// A downhill piste, in the samples' units: a line along it, or the area it covers, as outer rings.

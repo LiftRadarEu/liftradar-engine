@@ -14,9 +14,10 @@ const KINDS: LiftType[] = ['chair', 'gondola', 'tbar', 'platter', 'jbar', 'ropet
 /**
  * How the lifts are rigged where it isn't a day's (the core's LiftStyle): a resort on its own, its
  * cables `followGround` from pylon to pylon `pylonM` metres apart, chairs at `idleRate` times their speed;
- * `allKinds`: every kind as itself (the realistic map), else only the first three (the cartoon and fantasy maps).
+ * `variants`: each lift as its variant, by its seats, cabin, train or gallery (the realistic map), else its kind's
+ * first (the cartoon and fantasy maps). Every map draws every kind as itself.
  */
-export type LiftStyle = { followGround?: boolean; pylonM?: number; idleRate?: number; allKinds?: boolean };
+export type LiftStyle = { followGround?: boolean; pylonM?: number; idleRate?: number; variants?: boolean };
 
 /**
  * The lifts ridden that day, over `grid`'s land, sized as look.json's `lift3d` with a cartoon unit

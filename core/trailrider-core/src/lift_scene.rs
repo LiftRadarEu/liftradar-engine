@@ -167,7 +167,7 @@ pub const WIDE_GAP: f64 = 1.95;
 
 /// Which of its kind's carriers, pylons and stations a lift has (the models' kits list them in this
 /// order), from what the map says of it. 0, a kind's first, is what a lift the map says nothing of
-/// gets, and every lift on a map with only the first three kinds.
+/// gets, and every lift on a map without variants (LiftStyle::variants: the cartoon and fantasy maps).
 ///
 /// Chairs: 0 four seats with a bubble, 1 two seats, 2 three, 3 four, 4 six, 5 six with a bubble,
 /// 6 eight, 7 eight with a bubble. Gondolas: 0 eight places, 1 four to six, 2 ten to twelve, 3 fifteen
@@ -240,9 +240,10 @@ pub struct LiftStyle {
     pub pylon_m: Option<f64>,
     /// A lift nobody is on runs this many times its speed (1: as fast as it really goes), instead of QUICK_CHAIR_RATE.
     pub idle_rate: Option<f64>,
-    /// Every kind of lift as itself, as the realistic map has them; otherwise only the first three
-    /// (LiftKind::in_three_kinds), as the cartoon and fantasy maps.
-    pub all_kinds: bool,
+    /// Each lift as its variant (variant_of: chairs by their seats and bubble, gondolas by their cabin, a
+    /// railway's train, a magic carpet's gallery), as the realistic map draws them; otherwise every lift
+    /// its kind's first, as the cartoon and fantasy maps. Every map draws every kind as itself.
+    pub variants: bool,
 }
 
 /// A station: at a lift's end, or a middle one two lifts share (tipped to the slope between them).
@@ -403,7 +404,7 @@ struct Line {
     facts: Option<LiftFacts>,
     /// The map's whole line, bottom first, where it bends (a funicular's track): empty for a straight one.
     path: Vec<Point>,
-    /// Under the ground (LiftStyle::all_kinds only): only its stations are drawn, and a dashed line between them.
+    /// Under the ground: only its stations are drawn, and a dashed line between them.
     tunnel: bool,
     /// Which of meta.resort_lifts it is, for one of the resort's lifts nobody rode (standing_lines).
     resort: Option<usize>,
@@ -710,20 +711,12 @@ impl Lifts {
         let land = Land::of(&ground, centre, ground_scale);
         let standing = standing_lines(meta, &lines, &land, centre, ground_scale);
         lines.extend(standing);
-        if style.all_kinds {
-            for line in &mut lines {
+        for line in &mut lines {
+            if style.variants {
                 line.variant = variant_of(line.kind, line.facts.as_ref());
-                // A magic carpet "in a tunnel" is under a gallery, on the snow, so it is drawn.
-                line.tunnel = line.kind != LiftKind::Carpet && line.facts.as_ref().is_some_and(|f| f.tunnel);
             }
-        } else {
-            lines.retain_mut(|line| match line.kind.in_three_kinds(!line.group.is_empty()) {
-                Some(kind) => {
-                    line.kind = kind;
-                    true
-                }
-                None => false,
-            });
+            // A magic carpet "in a tunnel" is under a gallery, on the snow, so it is drawn.
+            line.tunnel = line.kind != LiftKind::Carpet && line.facts.as_ref().is_some_and(|f| f.tunnel);
         }
         let place = Place { ground: &ground, sizes: &sizes, centre, ground_scale, land };
         let mut stations = place_middle_stations(&mut lines, &place);
@@ -1896,7 +1889,7 @@ mod tests {
 
     #[test]
     fn a_lift_in_preparation_edges_back_and_forth_and_a_closed_one_stands_still() {
-        let sizes = LiftSizes::of(0.6, LiftStyle { follow_ground: true, pylon_m: None, idle_rate: Some(1.0), all_kinds: true });
+        let sizes = LiftSizes::of(0.6, LiftStyle { follow_ground: true, pylon_m: None, idle_rate: Some(1.0), variants: true });
         let open = shuttle(1000.0, 0.0);
         let trial = Lift { trial: true, ..shuttle(1000.0, 0.0) };
         let closed = Lift { stopped: true, ..shuttle(1000.0, 0.0) };
@@ -1949,7 +1942,7 @@ mod tests {
         let ground_at = |y: f64| 0.3 * y + 60.0 * (-((y - 1000.0) / 80.0).powi(2)).exp();
         let heights = (0..n * n).map(|i| ground_at((i / n) as f64 * step) as f32).collect();
         let ground = HeightGrid { n, heights, x0: 0.0, y0: 0.0, step };
-        let style = LiftStyle { follow_ground: true, pylon_m: Some(150.0), idle_rate: Some(1.0), all_kinds: true };
+        let style = LiftStyle { follow_ground: true, pylon_m: Some(150.0), idle_rate: Some(1.0), variants: true };
         let sizes = LiftSizes::of(0.6, style);
         let centre = [1000.0, 1000.0];
         let place = Place { ground: &ground, sizes: &sizes, centre, ground_scale: 1.0, land: Land::of(&ground, centre, 1.0) };

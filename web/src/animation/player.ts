@@ -272,7 +272,7 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
   const asked = options.map ?? 'cartoon';
   const map: MapStyle = asked === 'realistic' && ride ? 'cartoon' : asked;
   // Every kind of lift as itself on the realistic map; the cartoon and fantasy maps have three.
-  const lifts = buildLifts(meta, s, altitudes, cx, cy, groundScale, grid, dayStart, pxM, 1, { allKinds: map === 'realistic' });
+  const lifts = buildLifts(meta, s, altitudes, cx, cy, groundScale, grid, dayStart, pxM, 1, { variants: map === 'realistic' });
   control.onCleanup(lifts.free);
   const motion = createMotion(day, grid, lifts, pxM);
   control.onCleanup(motion.free);

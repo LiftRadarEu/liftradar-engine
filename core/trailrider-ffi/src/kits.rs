@@ -30,6 +30,57 @@ const ROPE_CHAIR: LiftKit = LiftKit {
 };
 const ROPE_GONDOLA: LiftKit = LiftKit { pylon: "stonePier", chair: "ropeCabin", ridden_chair: "riddenRopeCabin", ..ROPE_CHAIR };
 const ROPE_T_BAR: LiftKit = LiftKit { pylon: "ropePost", chair: "ropeTBar", ridden_chair: "riddenRopeTBar", ..ROPE_CHAIR };
+
+// The cartoon world's other kinds, each to its realistic counterpart's measurements. A rope tow's `chair`
+// is never drawn (it carries only you); a magic carpet's are the ribs on its belt; a tramway's and a
+// funicular's cars carry you unseen, so their ridden car is the empty one.
+const PLATTER: LiftKit = LiftKit { chair: "platter", ridden_chair: "riddenPlatter", ..T_BAR };
+const J_BAR: LiftKit = LiftKit { chair: "jBar", ridden_chair: "riddenJBar", ..T_BAR };
+const ROPE_TOW: LiftKit =
+    LiftKit { pylon: "towPost", station: "towStation", middle_station: "towMiddleStation", chair: "tBar", ridden_chair: "riddenTow" };
+const CARPET: LiftKit = LiftKit {
+    pylon: "carpet",
+    station: "carpetStation",
+    middle_station: "carpetMiddleStation",
+    chair: "carpetRib",
+    ridden_chair: "riddenCarpet",
+};
+const TRAM: LiftKit =
+    LiftKit { pylon: "tramTower", station: "tramStation", middle_station: "tramStation", chair: "tramCabin", ridden_chair: "tramCabin" };
+const FUNICULAR: LiftKit =
+    LiftKit { pylon: "track", station: "railStation", middle_station: "railStation", chair: "funicularCar", ridden_chair: "funicularCar" };
+
+// The fantasy world's, as the cartoon one's.
+const ROPE_PLATTER: LiftKit = LiftKit { chair: "ropePlatter", ridden_chair: "riddenRopePlatter", ..ROPE_T_BAR };
+const ROPE_J_BAR: LiftKit = LiftKit { chair: "ropeJBar", ridden_chair: "riddenRopeJBar", ..ROPE_T_BAR };
+const ROPE_ROPE_TOW: LiftKit = LiftKit {
+    pylon: "ropeTowPost",
+    station: "ropeTowStation",
+    middle_station: "ropeTowMiddleStation",
+    chair: "ropeTBar",
+    ridden_chair: "riddenRopeTow",
+};
+const PLANK_BELT: LiftKit = LiftKit {
+    pylon: "plankBelt",
+    station: "plankBeltStation",
+    middle_station: "plankBeltMiddleStation",
+    chair: "plankBeltSlat",
+    ridden_chair: "riddenPlankBelt",
+};
+const ROPE_TRAM: LiftKit = LiftKit {
+    pylon: "ropeTramTower",
+    station: "ropeTramStation",
+    middle_station: "ropeTramStation",
+    chair: "ropeTramCabin",
+    ridden_chair: "ropeTramCabin",
+};
+const WOODEN_FUNICULAR: LiftKit = LiftKit {
+    pylon: "woodenTrack",
+    station: "woodenRailStation",
+    middle_station: "woodenRailStation",
+    chair: "woodenCar",
+    ridden_chair: "woodenCar",
+};
 const REAL_CHAIR: LiftKit = LiftKit {
     pylon: "realPylon",
     station: "realStation",
@@ -73,17 +124,27 @@ const REAL_FUNICULAR: LiftKit = LiftKit {
     ridden_chair: "realFunicularCar",
 };
 
-/// Each kind of lift in a world, the one a counterpart of the other. The cartoon and fantasy worlds
-/// draw only the first three kinds (Lifts::build turns the others into them): the rest are T-bars there too.
-/// A tramway's and a funicular's cars carry you unseen, so their ridden car is the empty one.
+/// Each kind of lift in a world, the one a counterpart of the other.
 pub fn lift_kit(kind: LiftKind, world: World) -> &'static LiftKit {
     match (kind, world) {
         (LiftKind::Chair, World::Cartoon) => &STEEL,
         (LiftKind::Gondola, World::Cartoon) => &GONDOLA,
         (LiftKind::Tbar, World::Cartoon) => &T_BAR,
+        (LiftKind::Platter, World::Cartoon) => &PLATTER,
+        (LiftKind::Jbar, World::Cartoon) => &J_BAR,
+        (LiftKind::Ropetow, World::Cartoon) => &ROPE_TOW,
+        (LiftKind::Carpet, World::Cartoon) => &CARPET,
+        (LiftKind::Tram, World::Cartoon) => &TRAM,
+        (LiftKind::Funicular, World::Cartoon) => &FUNICULAR,
         (LiftKind::Chair, World::Fantasy) => &ROPE_CHAIR,
         (LiftKind::Gondola, World::Fantasy) => &ROPE_GONDOLA,
         (LiftKind::Tbar, World::Fantasy) => &ROPE_T_BAR,
+        (LiftKind::Platter, World::Fantasy) => &ROPE_PLATTER,
+        (LiftKind::Jbar, World::Fantasy) => &ROPE_J_BAR,
+        (LiftKind::Ropetow, World::Fantasy) => &ROPE_ROPE_TOW,
+        (LiftKind::Carpet, World::Fantasy) => &PLANK_BELT,
+        (LiftKind::Tram, World::Fantasy) => &ROPE_TRAM,
+        (LiftKind::Funicular, World::Fantasy) => &WOODEN_FUNICULAR,
         (LiftKind::Chair, World::Realistic) => &REAL_CHAIR,
         (LiftKind::Gondola, World::Realistic) => &REAL_GONDOLA,
         (LiftKind::Tbar, World::Realistic) => &REAL_T_BAR,
@@ -93,8 +154,6 @@ pub fn lift_kit(kind: LiftKind, world: World) -> &'static LiftKit {
         (LiftKind::Carpet, World::Realistic) => &REAL_CARPET,
         (LiftKind::Tram, World::Realistic) => &REAL_TRAM,
         (LiftKind::Funicular, World::Realistic) => &REAL_FUNICULAR,
-        (_, World::Cartoon) => &T_BAR,
-        (_, World::Fantasy) => &ROPE_T_BAR,
     }
 }
 

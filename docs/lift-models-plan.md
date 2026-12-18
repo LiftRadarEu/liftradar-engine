@@ -56,6 +56,7 @@ zakładają gdzieś trzy rodzaje: `placeChairs` przekazuje rodzaj jako liczbę 0
 1. **Tylko świat realistyczny.** Nowe modele powstają tylko dla Realistycznej. Kreskówka i fantasy dostają
    najbliższy istniejący model swojego świata (taśma i wyciąg linowy: orczyk, talerzyk i kotwica: orczyk,
    kolej wahadłowa i szynowa: gondola), jak dziś krzesełko za wszystko. Własne modele dla nich nie są planowane.
+   **Zmienione 18 grudnia 2026:** kreskówka i fantasy też mają każdy rodzaj (etap 7).
 2. **Dni TrailRidera od razu.** Każdy etap działa od razu i w widoku ośrodka, i w dniu TrailRidera w
    Realistycznej: z pozami jeźdźca na nowych wyciągach (na talerzyku jak na orczyku, ale sam; na taśmie stoi; w
    kabinie kolei wahadłowej i w wagonie kolejki go nie widać), z nowymi fixturami i złotymi klatkami tam, gdzie
@@ -199,6 +200,19 @@ Realistycznej, który jeździł takim wyciągiem (decyzja 2), na webie i na tele
   przesuwania wzoru w shaderze. Obrót o `pitch` mają już shadery Metal i GLSL (`turnModel`, `turn`). Taśma oznaczona
   `tunnel` ma galerię (wariant 1, `realCarpetGallery`). `docs/look-spec.md` 5.1 opisuje wyciągi. Telefony
   sprawdzone kompilacją FFI; złotych klatek telefonów jeszcze nie ma.
+
+### Etap 7: każdy rodzaj w kreskówce i fantasy
+
+- **Stan (18 grudnia 2026): zrobione.** Decyzja 1 zmieniona: każdy świat rysuje każdy rodzaj jako niego
+  samego, z jego rozstawieniem (wysokość liny wyciągu linowego, taśma i tor po ziemi, podpory kolei
+  wahadłowej, tunele). `LiftKind::in_three_kinds` usunięte, a `LiftStyle::all_kinds` (web `allKinds`) to teraz
+  `variants`: tylko warianty (liczba miejsc, wielkość kabiny, mieszany, pociąg, galeria) zostają w
+  Realistycznej, gdzie zmieniają też rozstaw lin (`WIDE_GAP`). W kreskówce i fantasy kolej (`railway`) jest więc
+  kolejką z dwoma wagonami i mijanką, taśma w tunelu stoi bez galerii, a wyciąg mieszany jest gondolą. Modele:
+  `cartoon_lift.rs` i `fantasy_lift.rs`, po 19 na świat (`docs/look-spec.md` 5.1), w wymiarach
+  realistycznych odpowiedników, więc pasują do tego samego rozstawienia. Zestawy w `kits.rs` i `LIFT_KITS`.
+  Złote klatki narciarskie od 2 grudnia nie przechodzą także na `main` (kafle z tiles.liftradar.eu: brak
+  `ski/v1/meta.json` w fixturach, dzień nie jest rozpoznany), więc tej zmiany w dniach nie sprawdzają.
 
 ## Poza zakresem
 

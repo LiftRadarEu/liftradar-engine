@@ -179,6 +179,17 @@ galerią `realCarpetGallery`, żeberko `realCarpetRib`), kolej wahadłowa (`real
 `realTramTower`, `realTramStation`), kolejka (`realFunicularCar`, pociąg `realTrain`, tor
 `realTrack`, stacja `realRailStation`).
 
+Kreskówka i fantasy też mają każdy rodzaj, każdy w swoim stylu i w wymiarach realistycznego
+odpowiednika, ale bez wariantów (`LiftStyle::variants` tylko w realistycznym: krzesełka, gondole,
+pociąg i galeria są tam pierwszym wariantem rodzaju). Kreskówka (`cartoon_lift.rs`): talerzyk
+`platter`, kotwica `jBar`, wyciąg linowy (`towPost`, `towStation`, `riddenTow`), taśma (`carpet`,
+żeberko `carpetRib`), kolej wahadłowa (`tramCabin`, `tramTower`, `tramStation`), kolejka
+(`funicularCar`, tor `track`, stacja `railStation`). Fantasy (`fantasy_lift.rs`): `ropePlatter`,
+`ropeJBar`, wyciąg linowy na rozwidlonych palach (`ropeTowPost`, `ropeTowStation` z kabestanem),
+pas z desek zamiast taśmy (`plankBelt`, deska `plankBeltSlat`), drewniana kabina między
+kozłami (`ropeTramCabin`, `ropeTramTower`, `ropeTramStation`), drewniany wagon na drewnianym torze
+(`woodenCar`, `woodenTrack`, `woodenRailStation`).
+
 ## 6. Obrazek tras (dzień narciarski)
 
 Liczony raz, na płótnie: obraz `pistes.mapPx × pistes.mapPx` nad kwadratem terenu, z północą u góry

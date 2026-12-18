@@ -5,7 +5,8 @@
 // and dev/figures-fantasy.html (<body data-world="fantasy">), where every model is swapped for its
 // fantasy one: the rope lift for the steel one (LIFT_KITS), each figure for FANTASY_FIGURE's, the
 // solid props for FANTASY_PROPS. The flat props have no fantasy counterpart, so that row is empty.
-// ?lift= picks the kind of lift (LIFT_KITS): chair, gondola, tbar, platter, jbar, ropetow, carpet, tram or funicular (the last six ?world=realistic only).
+// ?lift= picks the kind of lift (LIFT_KITS): chair, gondola, tbar, platter, jbar, ropetow, carpet, tram or funicular. The lab
+// rigs every kind as a chairlift, so the last four stand as the models are, not as a day places them.
 
 import tgpu from 'typegpu';
 import * as d from 'typegpu/data';
