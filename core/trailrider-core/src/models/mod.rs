@@ -6,8 +6,10 @@
 //! Every model has a name (MESHES, FIGURES), the same in the web app and the fixtures
 //! (shared/fixtures/models).
 
+mod cartoon_lift;
 mod cyclist;
 mod fantasy;
+mod fantasy_lift;
 mod horse;
 mod lift;
 mod parts;
@@ -31,7 +33,7 @@ use crate::math::Vec3;
 use parts::{FANTASY, MODERN};
 
 /// Every model that stands still or moves whole, by name.
-pub const MESHES: [&str; 102] = [
+pub const MESHES: [&str; 140] = [
     "chair",
     "riddenChair",
     "gondola",
@@ -134,6 +136,46 @@ pub const MESHES: [&str; 102] = [
     "realLiftExit",
     "realTunnelPortal",
     "statusBall",
+    // The cartoon world's other kinds of lift (cartoon_lift.rs).
+    "platter",
+    "riddenPlatter",
+    "jBar",
+    "riddenJBar",
+    "towPost",
+    "towStation",
+    "towMiddleStation",
+    "riddenTow",
+    "carpet",
+    "carpetStation",
+    "carpetMiddleStation",
+    "carpetRib",
+    "riddenCarpet",
+    "tramCabin",
+    "tramTower",
+    "tramStation",
+    "funicularCar",
+    "track",
+    "railStation",
+    // The fantasy world's (fantasy_lift.rs).
+    "ropePlatter",
+    "riddenRopePlatter",
+    "ropeJBar",
+    "riddenRopeJBar",
+    "ropeTowPost",
+    "ropeTowStation",
+    "ropeTowMiddleStation",
+    "riddenRopeTow",
+    "plankBelt",
+    "plankBeltStation",
+    "plankBeltMiddleStation",
+    "plankBeltSlat",
+    "riddenPlankBelt",
+    "ropeTramCabin",
+    "ropeTramTower",
+    "ropeTramStation",
+    "woodenCar",
+    "woodenTrack",
+    "woodenRailStation",
 ];
 
 /// A model by its name in MESHES.
@@ -241,6 +283,44 @@ pub fn mesh(name: &str) -> Option<Mesh> {
         "realLiftExit" => realistic_lift::lift_exit(),
         "realTunnelPortal" => realistic_lift::tunnel_portal(),
         "statusBall" => realistic_lift::status_ball(),
+        "platter" => cartoon_lift::platter(),
+        "riddenPlatter" => cartoon_lift::ridden_platter(),
+        "jBar" => cartoon_lift::j_bar(),
+        "riddenJBar" => cartoon_lift::ridden_j_bar(),
+        "towPost" => cartoon_lift::tow_post(),
+        "towStation" => cartoon_lift::tow_station(),
+        "towMiddleStation" => cartoon_lift::tow_middle_station(),
+        "riddenTow" => cartoon_lift::ridden_tow(),
+        "carpet" => cartoon_lift::carpet_piece(),
+        "carpetStation" => cartoon_lift::carpet_station(),
+        "carpetMiddleStation" => cartoon_lift::carpet_middle_station(),
+        "carpetRib" => cartoon_lift::carpet_rib(),
+        "riddenCarpet" => cartoon_lift::ridden_carpet(),
+        "tramCabin" => cartoon_lift::tram_cabin(),
+        "tramTower" => cartoon_lift::tram_tower(),
+        "tramStation" => cartoon_lift::tram_station(),
+        "funicularCar" => cartoon_lift::funicular_car(),
+        "track" => cartoon_lift::track_piece(),
+        "railStation" => cartoon_lift::rail_station(),
+        "ropePlatter" => fantasy_lift::rope_platter(),
+        "riddenRopePlatter" => fantasy_lift::ridden_rope_platter(),
+        "ropeJBar" => fantasy_lift::rope_j_bar(),
+        "riddenRopeJBar" => fantasy_lift::ridden_rope_j_bar(),
+        "ropeTowPost" => fantasy_lift::rope_tow_post(),
+        "ropeTowStation" => fantasy_lift::rope_tow_station(),
+        "ropeTowMiddleStation" => fantasy_lift::rope_tow_middle_station(),
+        "riddenRopeTow" => fantasy_lift::ridden_rope_tow(),
+        "plankBelt" => fantasy_lift::plank_belt(),
+        "plankBeltStation" => fantasy_lift::plank_belt_station(),
+        "plankBeltMiddleStation" => fantasy_lift::plank_belt_middle_station(),
+        "plankBeltSlat" => fantasy_lift::plank_belt_slat(),
+        "riddenPlankBelt" => fantasy_lift::ridden_plank_belt(),
+        "ropeTramCabin" => fantasy_lift::rope_tram_cabin(),
+        "ropeTramTower" => fantasy_lift::rope_tram_tower(),
+        "ropeTramStation" => fantasy_lift::rope_tram_station(),
+        "woodenCar" => fantasy_lift::wooden_car(),
+        "woodenTrack" => fantasy_lift::wooden_track(),
+        "woodenRailStation" => fantasy_lift::wooden_rail_station(),
         _ => return None,
     })
 }

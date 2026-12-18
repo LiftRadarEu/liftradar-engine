@@ -23,8 +23,7 @@ const GONE: [&str; 2] = ["disused", "abandoned"];
 /// A speed from the map's ride time is believed between these, in m/s (a magic carpet to a funicular).
 const SPEEDS: [f64; 2] = [0.2, 15.0];
 
-/// OpenSkiData's lift types as the engine's kinds of lift; the others go up as chairlifts. A world
-/// with fewer kinds draws some as others (LiftKind::in_three_kinds).
+/// OpenSkiData's lift types as the engine's kinds of lift; the others go up as chairlifts.
 pub fn lift_kind(kind: Option<&str>) -> LiftKind {
     match kind {
         Some("gondola" | "mixed_lift") => LiftKind::Gondola,

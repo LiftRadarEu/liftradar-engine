@@ -25,9 +25,9 @@ struct LiftSettings {
     pylon_m: Option<f64>,
     #[serde(default)]
     idle_rate: Option<f64>,
-    /// Every kind of lift as itself (the realistic map); the first three only when left out.
+    /// Each lift as its variant (LiftStyle::variants: the realistic map); its kind's first when left out.
     #[serde(default)]
-    all_kinds: bool,
+    variants: bool,
 }
 
 /// The day's lifts, and their cables as they run. Free it when the scene goes.
@@ -56,7 +56,7 @@ struct LiftsOut<'a> {
 pub fn build_lifts(meta: &str, samples: &[f32], altitude: &[f32], land: Vec<f32>, settings: &str) -> Result<Lifts, JsError> {
     let day = day_of(meta, samples, altitude)?;
     let s: LiftSettings = from_json("lift settings", settings)?;
-    let style = LiftStyle { follow_ground: s.follow_ground, pylon_m: s.pylon_m, idle_rate: s.idle_rate, all_kinds: s.all_kinds };
+    let style = LiftStyle { follow_ground: s.follow_ground, pylon_m: s.pylon_m, idle_rate: s.idle_rate, variants: s.variants };
     let lifts = trailrider_core::lift_scene::Lifts::build_styled(
         &day.meta,
         &day.samples,

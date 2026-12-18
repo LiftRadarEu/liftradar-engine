@@ -640,7 +640,7 @@ impl Scene {
         }
         let n = grid.n;
         let terrain = Terrain { n: n as u32, spacing: ((2.0 * plan.half_m) / (n as f64 - 1.0)) as f32, heights: bytes(&grid.heights) };
-        let style = LiftStyle { all_kinds: world == World::Realistic, ..LiftStyle::default() };
+        let style = LiftStyle { variants: world == World::Realistic, ..LiftStyle::default() };
         let lifts = Lifts::build_styled(
             meta,
             &plan.samples,
@@ -1897,7 +1897,7 @@ impl Scene {
         let half = half_m / ground_scale;
         let n = grid.n;
         let terrain = Terrain { n: n as u32, spacing: ((2.0 * half_m) / (n as f64 - 1.0)) as f32, heights: bytes(&grid.heights) };
-        let style = LiftStyle { follow_ground: true, pylon_m: Some(r.pylon_m), idle_rate: Some(r.idle_rate), all_kinds: true };
+        let style = LiftStyle { follow_ground: true, pylon_m: Some(r.pylon_m), idle_rate: Some(r.idle_rate), variants: true };
         let lift_m = r.lift_m;
         let lifts = Lifts::build_styled(&meta, &[], &[], centre, ground_scale, grid.clone(), 0.0, lift_m, 1, style);
         let piste_px = look::number(&["pistes", "mapPx"]);

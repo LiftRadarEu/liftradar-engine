@@ -228,7 +228,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     const none = new Float32Array(0);
     const lifts = buildLifts(meta, none, none, cx, cy, groundScale, grid, 0, liftM, 1, {
       followGround: true,
-      allKinds: true,
+      variants: true,
       pylonM: options.pylonM ?? R.pylonM,
       idleRate: options.idleRate ?? R.idleRate,
     });
