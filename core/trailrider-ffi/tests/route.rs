@@ -320,3 +320,43 @@ fn the_phone_is_a_skier_on_the_snow_and_its_cabin_on_a_lift() {
     let frame = scene.frame(0.016, 400.0, 800.0);
     assert!(frame.figures.is_empty() && frame.you.is_none() && your_cabin(&scene).is_none());
 }
+
+/// Metres between two points in degrees, near enough on a resort's few kilometres.
+fn metres(a: &trailrider_ffi::LatLon, b: &trailrider_ffi::LatLon) -> f64 {
+    let k = 111_320.0;
+    ((a.lat - b.lat) * k).hypot((a.lon - b.lon) * k * a.lat.to_radians().cos())
+}
+
+/// The longest walk the core takes into the leg beside it (its SHORT_WALK_M), with room.
+const WALKS_M: f64 = 60.0;
+
+#[test]
+fn each_leg_runs_on_from_the_last_in_degrees() {
+    let scene = resort("at/hintertux", &[]);
+    let lifts = scene.route_lifts();
+    let (baby, olperer, bus3) = (named(&lifts, "Babylift Hintertux"), named(&lifts, "Olperer 2"), named(&lifts, "Gletscherbus 3"));
+    for (from, to) in [(baby, olperer), (olperer, bus3)] {
+        let answer = scene.route(RouteFrom::Lift { index: from.index }, to.index, ANY);
+        for route in &answer.routes {
+            for leg in &route.legs {
+                assert!(leg.line.len() >= 2 || leg.length_m < 1.0, "{leg:?}");
+                // Hintertux, in the Zillertal.
+                assert!(leg.line.iter().all(|p| (47.0..47.2).contains(&p.lat) && (11.6..11.8).contains(&p.lon)), "{:?}", leg.line);
+                // Thinned, but not cut short: along it about as long as the leg (on the flat, so a little less), and the
+                // short walks the leg took in (their time counted in it, not their metres) a little more.
+                let along: f64 = leg.line.windows(2).map(|w| metres(&w[0], &w[1])).sum();
+                assert!(
+                    along <= leg.length_m * 1.02 + 2.0 * WALKS_M && along >= leg.length_m * 0.6 - 1.0,
+                    "{along} of {} {leg:?}",
+                    leg.length_m
+                );
+            }
+            for pair in route.legs.windows(2) {
+                let (end, start) = (pair[0].line.last(), pair[1].line.first());
+                if let (Some(end), Some(start)) = (end, start) {
+                    assert!(metres(end, start) < 20.0, "{} m between {:?} and {:?}", metres(end, start), pair[0].name, pair[1].name);
+                }
+            }
+        }
+    }
+}

@@ -310,6 +310,15 @@ impl Square {
         [((mx - s.origin[0]) * s.unit_m - s.centre[0]) * s.ground_scale, ((my - s.origin[1]) * s.unit_m - s.centre[1]) * s.ground_scale]
     }
 
+    /// A point in ground metres from the middle back to degrees, `[lon, lat]`: `ground` undone.
+    pub fn degrees(&self, [x, z]: [f64; 2]) -> [f64; 2] {
+        let s = self;
+        crate::earth::from_mercator(
+            (x / s.ground_scale + s.centre[0]) / s.unit_m + s.origin[0],
+            (z / s.ground_scale + s.centre[1]) / s.unit_m + s.origin[1],
+        )
+    }
+
     /// Whether a point in ground metres is on it.
     pub fn holds(&self, [x, z]: [f64; 2]) -> bool {
         let half_m = self.half * self.ground_scale;
@@ -729,6 +738,16 @@ impl<'a> Iterator for Fields<'a> {
 mod tests {
     use super::*;
     use crate::earth::EARTH_CIRCUMFERENCE_M as MERCATOR_M;
+
+    #[test]
+    fn degrees_undo_ground() {
+        let origin = crate::earth::to_mercator(11.6, 47.1);
+        let square = Square { origin, unit_m: MERCATOR_M, centre: [3000.0, 2000.0], half: 6000.0, ground_scale: 0.68 };
+        let (lon, lat) = (11.6721, 47.0734);
+        let at = square.ground(crate::earth::to_mercator(lon, lat));
+        let [back_lon, back_lat] = square.degrees(at);
+        assert!((back_lon - lon).abs() < 1e-9 && (back_lat - lat).abs() < 1e-9, "{back_lon} {back_lat}");
+    }
 
     fn varint_bytes(mut v: u64, out: &mut Vec<u8>) {
         while v >= 0x80 {
