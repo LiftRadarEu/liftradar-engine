@@ -3,7 +3,7 @@
 //! the one shown marked on the land as a picked lift or piste is (`picked_cables`, `picked_piste`), the
 //! camera framing it.
 
-use super::{Fly, LABEL_STEPS, Live, PICKED_PX, PisteMap, PisteShape, ResortFrame, Scene, eye_of, nearest_turn};
+use super::{Fly, LABEL_STEPS, LatLon, Live, PICKED_PX, PisteMap, PisteShape, ResortFrame, Scene, eye_of, nearest_turn};
 use crate::look;
 use trailrider_core::camera::{View, fit_distance, view_projection};
 use trailrider_core::ski::{self, LegWhat, NetLift, NetWay, Network, PisteColour, RouteError, RouteStart};
@@ -95,6 +95,36 @@ pub struct RouteLeg {
     /// Up (or down, negative), metres.
     pub climb_m: f64,
     pub time_s: f64,
+    /// Where it runs, in degrees, the way it's gone: its ends, and a point every [LINE_STEP_M] or so between (a
+    /// lift's line, a piste's, a walk's two ends). For following the way away from the scene (a watch); each leg
+    /// starts where the last one ended, within the network's joins. Empty by default, so the apps' own legs (their
+    /// tests') are made as before.
+    #[uniffi(default)]
+    pub line: Vec<LatLon>,
+}
+
+/// A leg's `line`, a point about this often, metres on the flat: enough to follow a piste's bends.
+const LINE_STEP_M: f64 = 20.0;
+
+/// A leg's line in the scene (x, height, z) as `RouteLeg.line`: thinned to [LINE_STEP_M], its ends kept, in degrees.
+fn line_of(r: &ResortFrame, line: &[ski::P3]) -> Vec<LatLon> {
+    let mut kept: Vec<ski::P3> = Vec::with_capacity(line.len());
+    for (k, p) in line.iter().enumerate() {
+        let last = k + 1 == line.len();
+        if let Some(q) = kept.last()
+            && !last
+            && (p[0] - q[0]).hypot(p[2] - q[2]) < LINE_STEP_M
+        {
+            continue;
+        }
+        kept.push(*p);
+    }
+    kept.iter()
+        .map(|p| {
+            let [lon, lat] = r.square.degrees([p[0], p[2]]);
+            LatLon { lat, lon }
+        })
+        .collect()
 }
 
 /// A way to a lift's bottom station.
@@ -325,6 +355,7 @@ fn route_of(r: &ResortFrame, ways: &[NetWay], route: &ski::Route) -> RouteWay {
                 length_m: leg.length_m,
                 climb_m: leg.climb_m,
                 time_s: leg.time_s,
+                line: line_of(r, &leg.line),
             };
             match &leg.what {
                 LegWhat::Lift { lift, down } => {
