@@ -16,8 +16,12 @@ pub fn flat_tile() -> Vec<u8> {
 
 /// A resort's scene, the resorts `closed` closed (all their lifts).
 pub fn resort(lr: &str, closed: &[&str]) -> std::sync::Arc<Scene> {
-    let resorts = served_ski("https://tiles.liftradar.eu/ski/v1/resorts.geojson");
-    let loader = ResortLoader::new(resorts, lr.to_owned()).expect("in the kept resorts.geojson");
+    resort_of(served_ski("https://tiles.liftradar.eu/ski/v1/resorts.geojson"), lr, closed)
+}
+
+/// As `resort`, the resort's outline in the text of a resorts.geojson, `resorts`.
+pub fn resort_of(resorts: String, lr: &str, closed: &[&str]) -> std::sync::Arc<Scene> {
+    let loader = ResortLoader::new(resorts, lr.to_owned()).expect("in the resorts.geojson");
     let meta: serde_json::Value = serde_json::from_str(&served_ski("https://tiles.liftradar.eu/ski/v1/meta.json")).unwrap();
     let tiles: Vec<String> = loader.ski_tile_urls("b".to_owned()).iter().map(|url| served_ski(url)).collect();
     loader.prepare(meta["attribution"].as_str().unwrap().to_owned(), tiles).expect("its tiles");
