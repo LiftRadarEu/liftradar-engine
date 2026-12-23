@@ -520,8 +520,12 @@ export type PropKit = { snowyTree: ModelName; tree: ModelName; houses: ModelName
 export const CARTOON_PROPS: PropKit = { snowyTree: 'snowyPine', tree: 'pine', houses: ['house', 'houseOrange', 'houseBrown'] };
 /** The fantasy world's: firs for pines, a cottage for each house, its thatch for the roof's color: fresh, mossy, weathered. */
 export const FANTASY_PROPS: PropKit = { snowyTree: 'snowyFir', tree: 'fir', houses: ['cottage', 'cottageMoss', 'cottageDark'] };
-/** The realistic map's: spruces for pines (the houses are the cartoon ones for now). */
-export const REALISTIC_PROPS: PropKit = { snowyTree: 'snowySpruce', tree: 'spruce', houses: CARTOON_PROPS.houses };
+/** The realistic map's: spruces for pines, alpine houses under snow (web only yet: the apps still have the cartoon ones). */
+export const REALISTIC_PROPS: PropKit = {
+  snowyTree: 'snowySpruce',
+  tree: 'spruce',
+  houses: ['realHouse', 'realHouseWood', 'realHousePlaster'],
+};
 
 /**
  * Trees and houses as solid models, in place of the flat ones (createToonStage in sprites.ts): the

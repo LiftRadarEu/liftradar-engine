@@ -27,7 +27,8 @@ try {
   const tab = await browser.newPage({ viewport: { width, height }, colorScheme: 'light' });
   const errors = [];
   tab.on('pageerror', (err) => errors.push(err.message));
-  tab.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+  // Warnings too: WebGPU says there what's wrong with a shader.
+  tab.on('console', (msg) => ['error', 'warning'].includes(msg.type()) && errors.push(msg.text()));
   await tab.goto(new URL(page, server.resolvedUrls.local[0]).href);
   await tab.waitForFunction(() => /ready|failed/i.test(document.title), null, { timeout: wait }).catch(() => {});
   const title = await tab.title();
