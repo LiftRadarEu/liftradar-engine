@@ -273,6 +273,8 @@ export function cameraMatrices(
   cam: { target: Vec3; distance: number; yaw: number; pitch: number },
   aspect: number,
   shift: [number, number] = [0, 0],
+  /** Seen at least this far, metres: the mountains on the horizon. */
+  farM = 0,
 ) {
   const eye: Vec3 = [
     cam.target[0] + cam.distance * Math.cos(cam.pitch) * Math.sin(cam.yaw),
@@ -280,7 +282,7 @@ export function cameraMatrices(
     cam.target[2] + cam.distance * Math.cos(cam.pitch) * Math.cos(cam.yaw),
   ];
   const view = lookAt(eye, cam.target, [0, 1, 0]);
-  const proj = perspective(FOVY, aspect, cam.distance * 0.01, cam.distance * 20);
+  const proj = perspective(FOVY, aspect, cam.distance * 0.01, Math.max(cam.distance * 20, farM));
   const raw = multiply(proj, view);
   for (let c = 0; c < 4; c++) {
     raw[c * 4]! += shift[0] * raw[c * 4 + 3]!;

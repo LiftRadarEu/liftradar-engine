@@ -125,7 +125,7 @@ pub fn far<T>(build: impl FnOnce() -> T) -> T {
     built
 }
 
-fn is_far() -> bool {
+pub(super) fn is_far() -> bool {
     FAR.with(Cell::get)
 }
 

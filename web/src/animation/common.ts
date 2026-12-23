@@ -49,9 +49,10 @@ export function hexToVec3(hex: string) {
 export const speedRampData = (colors: string[]) => colors.map((hex, i) => d.vec4f(hexToVec3(hex), SPEED_STOPS[i]!));
 
 /** Keep a canvas' pixel size in sync with its CSS size. Returns a function that stops it. */
-export function autoResize(canvas: HTMLCanvasElement, onResize?: () => void) {
+/** `most`: device pixels a CSS pixel, at most. */
+export function autoResize(canvas: HTMLCanvasElement, onResize?: () => void, most = 2) {
   const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, most);
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
     onResize?.();

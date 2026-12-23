@@ -81,6 +81,10 @@ export async function createDayScene(
   const marker = createPointerLayer(root, DEPTH_FORMAT, people);
 
   const device = root.device;
+  // Lost (a frame too heavy for it, a driver restarted): the canvas would stay blank without a word.
+  device.lost.then(({ reason, message }) => {
+    if (reason !== 'destroyed') console.error(`the GPU was lost: ${message}`);
+  });
   const colorFormat = navigator.gpu.getPreferredCanvasFormat();
   // The runs' samples and the runs themselves, as data textures (shared/shaders/runs.wgsl).
   const pointView = dataTexture(device, points).createView();
@@ -205,6 +209,8 @@ export async function createDayScene(
     /** The last frame drawn, as RGBA, when the scene was made to keep its pixels. */
     pixels: targets.pixels,
     setTerrain: terrain.set,
+    /** The alpine map's layer, when it draws the land (setTerrain's `wide`). */
+    alpine: () => terrain.alpine,
     setCables,
     setPickedCables,
     /** The picked piste's mask over the terrain (pistes.ts paintPicked); null for none. */

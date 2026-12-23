@@ -33,7 +33,7 @@ use crate::math::Vec3;
 use parts::{FANTASY, MODERN};
 
 /// Every model that stands still or moves whole, by name.
-pub const MESHES: [&str; 140] = [
+pub const MESHES: [&str; 143] = [
     "chair",
     "riddenChair",
     "gondola",
@@ -78,6 +78,9 @@ pub const MESHES: [&str; 140] = [
     "standingStones",
     "spruce",
     "snowySpruce",
+    "realHouse",
+    "realHouseWood",
+    "realHousePlaster",
     "realChair",
     "riddenRealChair",
     "realGondola",
@@ -225,6 +228,9 @@ pub fn mesh(name: &str) -> Option<Mesh> {
         "standingStones" => fantasy::standing_stones(),
         "spruce" => realistic::spruce(),
         "snowySpruce" => realistic::snowy_spruce(),
+        "realHouse" => realistic::house(),
+        "realHouseWood" => realistic::house_wood(),
+        "realHousePlaster" => realistic::house_plaster(),
         "realChair" => realistic_lift::chair(),
         "riddenRealChair" => realistic_lift::ridden_chair(),
         "realGondola" => realistic_lift::gondola(),

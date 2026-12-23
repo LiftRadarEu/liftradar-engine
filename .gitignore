@@ -32,3 +32,7 @@ web/*.tgz
 
 # What tools/release.sh builds and uploads
 dist/
+
+# The alpine map's packs (tools/alpine/pack.py)
+web/public/alpine/
+web/public/alpine-horizon/

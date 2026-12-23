@@ -15,6 +15,9 @@ export type TownLand = { origin: [number, number]; unitM: number; centre: [numbe
 /** A place's name, where it stands on the land: `rank` 0 a hamlet, 1 a village, 2 a town, 3 a city. */
 export type TownLabel = { name: string; rank: number; at: Vec3 };
 
+/** A hut, restaurant, café, bar or snack stand, where it stands on the land. */
+export type Eatery = { name: string; kind: 'hut' | 'restaurant' | 'cafe' | 'bar' | 'snack'; inVillage: boolean; at: Vec3 };
+
 /** What to draw, in ground metres from the land's middle (x east, z south). */
 export type Towns = {
   /** Houses, as the props' stage takes them. */
@@ -24,6 +27,7 @@ export type Towns = {
   /** The roads that matter, the smaller first, for the pistes' picture. */
   roads: { widthM: number; line: [number, number][] }[];
   labels: TownLabel[];
+  eateries: Eatery[];
 };
 
 /** Tiles fetched at once, as the apps do. */
@@ -63,12 +67,13 @@ export function buildTowns(towns: core.Towns, land: TownLand, grid: HeightGrid, 
       Float64Array.of(grid.n, grid.x0, grid.y0, grid.step),
       Float64Array.from(stations.flatMap((s) => [s[0], s[2]])),
     ),
-  ) as { houses: number[][]; villages: [number, number][][]; roads: Towns['roads']; labels: TownLabel[] };
+  ) as { houses: number[][]; villages: [number, number][][]; roads: Towns['roads']; labels: TownLabel[]; eateries: Eatery[] };
   return {
     // The stage draws a prop at its size over PROP_SIZE (a pine's size is its height); a house's is the instance's own.
     houses: built.houses.map(([x, y, z, yaw, size, shade]) => ({ foot: [x!, y!, z!], size: size! * PROP_SIZE, house: true, shade, yaw })),
     villages: built.villages,
     roads: built.roads,
     labels: built.labels,
+    eateries: built.eateries,
   };
 }
