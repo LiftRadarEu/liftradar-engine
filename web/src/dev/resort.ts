@@ -34,8 +34,13 @@ const RESORTS: [string, string][] = [
 ];
 
 const q = new URLSearchParams(location.search);
-const named = (q.get('labels') ?? 'places,lifts,pistes').split(',');
-const layers: LabelLayers = { places: named.includes('places'), lifts: named.includes('lifts'), pistes: named.includes('pistes') };
+const named = (q.get('labels') ?? 'places,food,lifts,pistes').split(',');
+const layers: LabelLayers = {
+  places: named.includes('places'),
+  food: named.includes('food'),
+  lifts: named.includes('lifts'),
+  pistes: named.includes('pistes'),
+};
 const num = (key: string, fallback: number) => (q.has(key) ? Number(q.get(key)) : fallback);
 const labelZoom = { lifts: num('liftsAt', LABEL_ZOOM.lifts), pistes: num('pistesAt', LABEL_ZOOM.pistes) };
 const resort = q.get('r') ?? RESORTS[0]![0];
@@ -48,11 +53,13 @@ const values = {
   speed: num('speed', R.idleRate),
   fill: num('fill', R.pisteFill),
   margin: num('margin', R.marginM),
-  pitch: num('pitch', R.pitchDeg),
+  pitch: num('pitch', q.has('horizon') ? 20 : R.pitchDeg),
   hour: num('hour', R.hour),
   turn: num('turn', R.turnsPerMinute),
   zoom: num('zoom', 1),
 };
+// ?alpine=0: the map without the packs of tools/alpine; ?horizon=1: the packs made with --horizon; ?quality=high|medium|low.
+const alpine = q.get('alpine') !== '0';
 REAL.hour = values.hour;
 REAL.pisteFill = values.fill;
 
@@ -88,16 +95,24 @@ const canvas = document.querySelector('canvas')!;
 
 const written = document.querySelector<HTMLElement>('#labels')!;
 const scale = document.querySelector<HTMLElement>('#scale')!;
+// A knife and fork, or a cup where there's more to drink than to eat.
+const EAT = '<path d="M5 2v5a2 2 0 0 0 4 0V2M7 9v9M14 2c-2 1-3 4-3 7h3zM14 9v9"/>';
+const DRINK = '<path d="M4 7h10v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM14 8h1a2 2 0 0 1 0 5h-1M7 2v2M11 2v2"/>';
+const foodMark = (kind: ScreenLabel['food']) =>
+  `<span class="mark"><svg viewBox="0 0 20 20">${kind === 'cafe' || kind === 'bar' ? DRINK : EAT}</svg></span>`;
 function write(labels: ScreenLabel[]) {
   written.innerHTML = labels
     .map((l) => {
       if (l.kind === 'station') return `<div class="station ${l.open ? 'open' : 'closed'}" style="left:${l.x}px;top:${l.y}px"></div>`;
+      if (l.kind === 'food' && !l.name) return `<div class="food alone" style="left:${l.x}px;top:${l.y}px">${foodMark(l.food)}</div>`;
       const before =
-        l.kind === 'lift'
-          ? icon(l.liftType)
-          : l.kind === 'piste'
-            ? `<span class="dot" style="background:${PISTE[l.colour ?? 'black']}"></span>`
-            : '';
+        l.kind === 'food'
+          ? foodMark(l.food)
+          : l.kind === 'lift'
+            ? icon(l.liftType)
+            : l.kind === 'piste'
+              ? `<span class="dot" style="background:${PISTE[l.colour ?? 'black']}"></span>`
+              : '';
       const kind = l.kind === 'place' ? (l.major ? 'major' : '') : l.kind;
       return `<div class="label ${kind}" style="left:${l.x}px;top:${l.y}px">${before}${escapeHtml(l.name)}</div>`;
     })
@@ -109,6 +124,7 @@ const button = document.querySelector<HTMLButtonElement>('#layers > button')!;
 const menu = document.querySelector<HTMLElement>('#layers .menu')!;
 const LAYERS: [keyof LabelLayers, string][] = [
   ['places', 'Miejscowości'],
+  ['food', 'Schroniska i knajpki'],
   ['lifts', 'Wyciągi'],
   ['pistes', 'Trasy'],
 ];
@@ -151,6 +167,11 @@ const show = async () => {
   const file = await details;
   view = createResortViewer(fresh, {
     resort,
+    ...(alpine ? { alpine: q.has('horizon') ? '/alpine-horizon' : '/alpine' } : {}),
+    ...(q.has('quality') ? { quality: q.get('quality') as 'high' | 'medium' | 'low' } : {}),
+    onAlpine: (info) => {
+      status.textContent = JSON.stringify(info, null, 1);
+    },
     ...(file ? { details: [file] } : {}),
     liftM: values.lift,
     treeM: values.tree,

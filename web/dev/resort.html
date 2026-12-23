@@ -29,6 +29,11 @@
   .station.open { background: #15803d; border: 2px solid #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
   .station.closed { background: #fee2e2; border: 2px solid #b91c1c;
     background-image: linear-gradient(45deg, transparent 42%, #b91c1c 42%, #b91c1c 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #b91c1c 42%, #b91c1c 58%, transparent 58%); }
+  /* A place to eat: a brown round mark, with its name closer up. */
+  .food.alone { position: absolute; transform: translate(-50%, -50%); }
+  .label.food { font: 600 11px/1.25 system-ui, -apple-system, sans-serif; padding-left: 2px; }
+  .mark { width: 17px; height: 17px; border-radius: 50%; background: #8a4b1f; display: grid; place-items: center; box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0, 0, 0, 0.35); }
+  .mark svg, .label .mark svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .label svg { width: 14px; height: 14px; flex: none; }
   .label .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9); }
   #scale { grid-area: 1 / 1; align-self: end; justify-self: start; margin: 10px; position: relative; pointer-events: none;

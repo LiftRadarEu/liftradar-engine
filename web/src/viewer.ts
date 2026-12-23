@@ -15,6 +15,11 @@ export interface MountOptions {
   /** The site the ski tiles come from: https://tiles.liftradar.eu when unset. */
   base?: string;
   /**
+   * Where the packs of the alpine map are (liftradar-engine's docs/alpine-plan.md): a resort with one there is drawn
+   * on its real terrain with its real forest, any other as without this. onInfo says which; their credits go with it.
+   */
+  alpine?: string;
+  /**
    * liftradar's details files (`json/<country>/<id>.details.json`: the resort's and its linked area's
    * members'), as text: a ball over each of a running lift's stations is green, a closed one's red, and one's in
    * preparation green pulsing paler, its chairs edging back and forth as on a trial run. Unset: no balls.
@@ -30,15 +35,16 @@ export interface MountOptions {
   /**
    * Once ready: the resort's name as the tiles have it, how many lifts and pistes are drawn, whether
    * the villages and roads round it are (from OpenFreeMap: credit OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors),
+   * whether it's the alpine map (`alpine`: credit Mapterhorn and ESA WorldCover),
    * and `daylight`: the local hours (in quarters) between which the sun is over the horizon there today, for setHour.
    */
-  onInfo?(info: { name: string; lifts: number; pistes: number; towns: boolean; daylight: [number, number] }): void;
+  onInfo?(info: { name: string; lifts: number; pistes: number; towns: boolean; alpine: boolean; daylight: [number, number] }): void;
   /** The sun as at this local hour today (11.5: half past eleven); the look's, 11.5, when unset. setHour changes it. */
   hour?: number;
   /**
    * Which names are written over the land at first (setLabels changes it): the places' only when unset.
    * A layer that's on shows by the zoom, as a map's names do: the places' always, every lift's from
-   * closer, every piste's from closer still.
+   * closer, every piste's from closer still. `food`, off when unset: the huts and restaurants along the pistes.
    */
   labels?: LabelLayers;
   /**
@@ -106,10 +112,11 @@ export function mountResort(canvas: HTMLCanvasElement, options: MountOptions): M
   const view = createResortViewer(canvas, {
     resort: options.resort,
     ...(options.base ? { base: options.base } : {}),
+    ...(options.alpine ? { alpine: options.alpine } : {}),
     ...(options.details ? { details: options.details } : {}),
     ...(options.closed ? { closed: options.closed } : {}),
     onStatus: (status) => options.onStatus?.(status),
-    onInfo: ({ name, lifts, pistes, towns, daylight }) => options.onInfo?.({ name, lifts, pistes, towns, daylight }),
+    onInfo: ({ name, lifts, pistes, towns, alpine, daylight }) => options.onInfo?.({ name, lifts, pistes, towns, alpine, daylight }),
     ...(options.labels ? { labels: options.labels } : {}),
     ...(options.onLabels ? { onLabels: (labels: MapLabel[]) => options.onLabels?.(labels) } : {}),
     onPickMove: (at) => options.onPickMove?.(at),

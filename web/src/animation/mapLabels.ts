@@ -14,17 +14,20 @@
 import type { PisteColour } from '../animation-api';
 import { FOVY, projectToScreen } from './orbit.ts';
 import type { Vec3 } from './stage.ts';
-import type { TownLabel } from './towns.ts';
+import type { Eatery, TownLabel } from './towns.ts';
 
-export type LabelKind = 'place' | 'lift' | 'piste' | 'station';
+export type LabelKind = 'place' | 'food' | 'lift' | 'piste' | 'station';
 
 /** Which names are written. */
-export type LabelLayers = { places: boolean; lifts: boolean; pistes: boolean };
+export type LabelLayers = { places: boolean; lifts: boolean; pistes: boolean; food?: boolean };
 export const PLACES_ONLY: LabelLayers = { places: true, lifts: false, pistes: false };
 
 /** The zoom (metres a CSS pixel, at the camera's target) closer than which every lift's name, and every piste's, is written. */
 export type LabelZoom = { lifts: number; pistes: number };
 export const LABEL_ZOOM: LabelZoom = { lifts: 12, pistes: 5 };
+/** The zoom (metres a CSS pixel) closer than which the huts and restaurants have their mark, and closer still their name. */
+const FOOD_MARKS_ZOOM = 14;
+const FOOD_NAMES_ZOOM = 6;
 /** The zoom (metres a CSS pixel) closer than which the stations' marks are left out: their roofs show their lift's status. */
 export const STATION_MARKS_ZOOM = 3;
 
@@ -33,6 +36,8 @@ export type MapLabel = {
   kind: LabelKind;
   name: string;
   at: Vec3;
+  /** What kind of place to eat. */
+  food?: Eatery['kind'];
   /** Within a kind, the higher first: a place's size (0 a hamlet … 3 a city), a lift's length in km. */
   rank: number;
   /** A place's: how far it's written, as many times the whole resort's view. */
@@ -45,13 +50,14 @@ export type MapLabel = {
   open?: boolean;
 };
 
-/** A name to write this frame, centred at `x, y` on the canvas (CSS pixels); `major` for a village or bigger. */
+/** A name to write this frame, centred at `x, y` on the canvas (CSS pixels); `major` for a village or bigger. A place to eat's is empty where there's room only for its mark. */
 export type ScreenLabel = {
   kind: LabelKind;
   name: string;
   x: number;
   y: number;
   major: boolean;
+  food?: Eatery['kind'];
   liftType?: string;
   colour?: PisteColour;
   /** A station's mark: its lift runs (true) or doesn't (false). */
@@ -59,7 +65,7 @@ export type ScreenLabel = {
 };
 
 /** Written this far over where it stands, so a fold of the land in front doesn't hide it. */
-const RISE_M: Record<LabelKind, number> = { place: 30, lift: 12, piste: 8, station: 14 };
+const RISE_M: Record<LabelKind, number> = { place: 30, food: 12, lift: 12, piste: 8, station: 14 };
 /** Steps of the way to the eye tested against the land. */
 const STEPS = 40;
 /** At most this many names at once. */
@@ -72,13 +78,26 @@ const NUDGE = [0, -22, 22, -44, 44];
 const REPEAT_PX = 220;
 /** Half the room a station's mark takes, which the names keep off (it's drawn 12 across). */
 const STATION_HALF_PX = 7;
-const ORDER: Record<LabelKind, number> = { station: 0, place: 1, lift: 2, piste: 3 };
+const ORDER: Record<LabelKind, number> = { station: 0, place: 1, food: 2, lift: 3, piste: 4 };
 /** How far a place's name is written, by its size: a hamlet's nearer, a town's further. */
 const PLACE_REACH = [0.8, 2, 4, 4];
+/** Half the room a place to eat's mark takes. */
+const FOOD_HALF_PX = 10;
 
 /** The places' names, as towns.ts has them. */
 export const placeLabels = (labels: TownLabel[]): MapLabel[] =>
   labels.map(({ name, rank, at }) => ({ kind: 'place', name, at, rank, reach: PLACE_REACH[rank] ?? 2 }));
+
+/** The places to eat, a hut before a snack stand. */
+export const foodLabels = (eateries: Eatery[]): MapLabel[] =>
+  eateries.map(({ name, kind, at }) => ({
+    kind: 'food',
+    name,
+    food: kind,
+    at,
+    rank: kind === 'hut' ? 2 : kind === 'restaurant' ? 1 : 0,
+    reach: 1,
+  }));
 
 /** The point halfway along a line, by its length. */
 export function midway(line: Vec3[]): Vec3 | null {
@@ -148,6 +167,7 @@ export function screenLabels(
 ): ScreenLabel[] {
   const on = {
     place: layers.places,
+    food: Boolean(layers.food) && metresPerPx < FOOD_MARKS_ZOOM,
     lift: layers.lifts && metresPerPx < zoom.lifts,
     piste: layers.pistes && metresPerPx < zoom.pistes,
     station: metresPerPx >= STATION_MARKS_ZOOM,
@@ -176,7 +196,8 @@ export function screenLabels(
   const out: ScreenLabel[] = [];
   let marks = 0;
   for (const { label, x: where, y: at } of seen) {
-    const { kind, name } = label;
+    const { kind } = label;
+    let { name } = label;
     if (kind === 'station') {
       out.push({ kind, name: '', x: where, y: at, major: false, ...(label.open !== undefined ? { open: label.open } : {}) });
       boxes.push([where - STATION_HALF_PX, at - STATION_HALF_PX, where + STATION_HALF_PX, at + STATION_HALF_PX]);
@@ -187,6 +208,18 @@ export function screenLabels(
     if (out.some((o) => o.name === name && Math.hypot(o.x - where, o.y - at) < REPEAT_PX)) continue;
     // The pill's half width: the text, its padding, and a lift's picture or a piste's dot before it.
     const halfW = [...name].length * (kind === 'place' && major ? 4.2 : 3.6) + 10 + (kind === 'lift' ? 9 : kind === 'piste' ? 6 : 0);
+    if (kind === 'food') {
+      const taken = (half: number) =>
+        boxes.some((o) => where - half < o[2] && o[0] < where + half && at - FOOD_HALF_PX < o[3] && o[1] < at + FOOD_HALF_PX);
+      // Its name where there's room for one, else its mark alone.
+      if (metresPerPx >= FOOD_NAMES_ZOOM || taken(halfW + 9) || where < halfW + 13 || where > w - halfW - 13) name = '';
+      const half = name ? halfW + 9 : FOOD_HALF_PX;
+      if (taken(half)) continue;
+      boxes.push([where - half, at - FOOD_HALF_PX, where + half, at + FOOD_HALF_PX]);
+      out.push({ kind, name, x: where, y: at, major: false, ...(label.food ? { food: label.food } : {}) });
+      if (out.length - marks >= MOST) break;
+      continue;
+    }
     // Kept whole on the canvas: one near its edge moved in.
     const x = Math.min(Math.max(where, halfW + 4), w - halfW - 4);
     const free = (kind === 'place' ? [0] : NUDGE).map((dy): [number, number, number, number] => [

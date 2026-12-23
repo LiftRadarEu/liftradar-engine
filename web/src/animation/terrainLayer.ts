@@ -8,6 +8,9 @@
 import type { TgpuRoot } from 'typegpu';
 import * as d from 'typegpu/data';
 import type { MapStyle } from '../animation-api';
+import type { AlpineLand } from './alpineLand.ts';
+import { type AlpineLayer, createAlpineLayer } from './alpineLayer.ts';
+import type { Forest } from './alpineTrees.ts';
 import { rgb } from './common.ts';
 import { overFrame } from './framePass.ts';
 import {
@@ -143,6 +146,7 @@ export function createTerrainLayer(
 
   let draw: ((value: d.Infer<typeof TerrainParams>, color: GPUTextureView, depth: GPUTextureView) => void) | null = null;
   let heights: GPUTextureView | null = null;
+  let alpine: AlpineLayer | null = null;
 
   return {
     /** The picked piste's mask, PICKED_PX square over the terrain square (pistes.ts paintPicked); null for none. */
@@ -152,7 +156,10 @@ export function createTerrainLayer(
     },
     /** Replace the terrain with an n x n row-major height grid. */
     /** `look` (realistic map only): the core's texture over the land, n x n (realistic.ts terrainLook). */
-    set(heightData: Float32Array, n: number, picture?: ImageData, look?: Uint8Array) {
+    set(heightData: Float32Array, n: number, picture?: ImageData, look?: Uint8Array, wide?: { land: AlpineLand; forest: Forest }) {
+      // The alpine map draws the land itself, to the horizon (alpineLayer.ts).
+      const formats = { color: colorFormat, depth: depthFormat, samples: SAMPLES };
+      alpine = wide ? createAlpineLayer(device, formats, terrainLayout, wide.land, wide.forest) : null;
       // The heights, a texel a grid point, as on the phones.
       const heightTexture = device.createTexture({
         size: [n, n],
@@ -163,7 +170,7 @@ export function createTerrainLayer(
       // The highest point, above which the shadows' rays can stop.
       const top = heightData.reduce((a, b) => Math.max(a, b), -Infinity);
       // Sunlight per spot (1 lit, 0 in a mountain's shadow), at twice the grid resolution.
-      const lightSize = 2 * (n - 1);
+      const lightSize = alpine ? 1 : 2 * (n - 1);
       const lightMap = device.createTexture({
         size: [lightSize, lightSize],
         format: LIGHT_FORMAT,
@@ -184,7 +191,7 @@ export function createTerrainLayer(
         land: { buffer: landBuffer },
         real: { buffer: realBuffer },
         heights: heightView,
-        light: lightMap.createView(),
+        light: alpine?.light ?? lightMap.createView(),
         tracks: view(tracks.texture),
         map: view(mapTexture),
         look: view(lookTexture),
@@ -194,7 +201,7 @@ export function createTerrainLayer(
         linearRepeatMip,
       });
       const shadowBind = bindGroup(device, shadowLayout, SHADOW_LAYOUT, { shadow: { buffer: shadowBuffer }, heights: heightView });
-      const indices = gridIndices(device, n);
+      const indices = alpine ? null : gridIndices(device, n);
       const indexCount = (n - 1) * (n - 1) * 6;
       const lightTarget = lightMap.createView();
       let shadedBy = '';
@@ -222,10 +229,12 @@ export function createTerrainLayer(
           device.queue.writeBuffer(realBuffer, 0, real.data);
         }
 
-        const { sunDir } = value;
+        const { eye, sunDir } = value;
         const sun = [sunDir.x, sunDir.y, sunDir.z].join();
-        // Only when the sun has moved.
-        if (sun !== shadedBy) {
+        if (alpine) {
+          alpine.shade([sunDir.x, sunDir.y, sunDir.z]);
+        } else if (sun !== shadedBy) {
+          // Only when the sun has moved.
           shadedBy = sun;
           const encoder = device.createCommandEncoder();
           const shadows = encoder.beginRenderPass({ colorAttachments: [{ view: lightTarget, loadOp: 'clear', storeOp: 'store' }] });
@@ -236,10 +245,14 @@ export function createTerrainLayer(
           device.queue.submit([encoder.finish()]);
         }
         const drawLand = (pass: GPURenderPassEncoder) => {
-          pass.setPipeline(pipeline);
-          pass.setBindGroup(0, terrainBind);
-          pass.setIndexBuffer(indices, 'uint32');
-          pass.drawIndexed(indexCount);
+          if (alpine) {
+            alpine.draw(pass, terrainBind, Array.from(value.viewProj as unknown as ArrayLike<number>), [eye.x, eye.y, eye.z]);
+          } else {
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, terrainBind);
+            pass.setIndexBuffer(indices!, 'uint32');
+            pass.drawIndexed(indexCount);
+          }
           if (skyPipeline) {
             pass.setPipeline(skyPipeline);
             pass.draw(3);
@@ -247,6 +260,11 @@ export function createTerrainLayer(
         };
         overFrame(device, color, depth, drawLand, [...skyRgba]);
       };
+    },
+
+    /** The alpine map's layer, when it draws the land. */
+    get alpine() {
+      return alpine;
     },
 
     get ready() {
