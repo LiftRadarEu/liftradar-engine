@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{resort, served_ski};
+use common::{resort, resort_of, served_ski};
 use trailrider_ffi::{LegKind, ResortLoader, RouteFrom, RouteHardest, RouteKind, RouteLift, RouteOptions, RouteProblem, Scene};
 
 /// The floats in bytes the core hands over.
@@ -359,4 +359,39 @@ fn each_leg_runs_on_from_the_last_in_degrees() {
             }
         }
     }
+}
+
+/// The Penkenbahn in Mayrhofen (in Hintertux's tile) turns at its middle station, 74 m off the straight line between
+/// its ends: its leg goes through it, and a phone there is riding it.
+#[test]
+fn a_bent_gondolas_leg_passes_its_angle_station() {
+    let resorts = serde_json::json!({ "type": "FeatureCollection", "features": [{
+        "type": "Feature",
+        "properties": { "id": "at/mayrhofen" },
+        "geometry": { "type": "MultiPolygon", "coordinates": [[[
+            [11.825, 47.160], [11.865, 47.160], [11.865, 47.178], [11.825, 47.178], [11.825, 47.160]
+        ]]] },
+    }] });
+    let scene = resort_of(resorts.to_string(), "at/mayrhofen", &[]);
+    let lifts = scene.route_lifts();
+    let penken = named(&lifts, "Penkenbahn");
+    let at = |lat, lon| trailrider_ffi::LatLon { lat, lon };
+    let (bottom, angle, top) = (at(47.16342, 11.86064), at(47.16923, 11.8475), at(47.17545, 11.82934));
+
+    // From its top to its own bottom station: down in it.
+    let answer = scene.route(RouteFrom::Lift { index: penken.index }, penken.index, ANY);
+    let leg = answer.routes[0].legs.iter().find(|l| l.lift == Some(penken.index)).unwrap_or_else(|| panic!("{answer:?}"));
+    assert!(leg.down);
+    let near = |p| leg.line.iter().map(|q| metres(q, p)).fold(f64::INFINITY, f64::min);
+    for p in [&bottom, &angle, &top] {
+        assert!(near(p) < 2.0, "{} m off {p:?}", near(p));
+    }
+    assert_eq!(leg.length_m, penken.length_m, "as long as the map has it");
+
+    // Just above the angle station, going up: riding it, though 60 m and more off the straight line.
+    let above = at(angle.lat + (top.lat - angle.lat) * 0.05, angle.lon + (top.lon - angle.lon) * 0.05);
+    let up = heading((angle.lat, angle.lon), (top.lat, top.lon));
+    let answer = scene.route(RouteFrom::Position { lat: above.lat, lon: above.lon, heading_deg: Some(up) }, penken.index, ANY);
+    let first = &answer.routes.first().unwrap_or_else(|| panic!("{answer:?}")).legs[0];
+    assert!(first.riding && !first.down && first.lift == Some(penken.index), "{first:?}");
 }

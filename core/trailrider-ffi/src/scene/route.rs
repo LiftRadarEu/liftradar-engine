@@ -189,7 +189,7 @@ impl ResortFrame {
     pub(super) fn network(&self) -> &(Network, Vec<usize>) {
         self.network.get_or_init(|| {
             let lifts = self
-                .lift_lines
+                .lift_tracks
                 .iter()
                 .enumerate()
                 .map(|(k, line)| {

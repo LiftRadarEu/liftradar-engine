@@ -356,6 +356,7 @@ fn standing(
             facts: facts_of(lift, frame),
             items,
             resorts,
+            whole: c.iter().map(|p| frame.local(p[0], p[1])).collect(),
             open: None,
             preparation: false,
         };

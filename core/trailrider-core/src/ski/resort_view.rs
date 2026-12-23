@@ -212,6 +212,7 @@ mod tests {
             facts: LiftFacts::default(),
             items: items.iter().map(|&i| i.to_owned()).collect(),
             resorts: Vec::new(),
+            whole: Vec::new(),
             open: None,
             preparation: false,
         }

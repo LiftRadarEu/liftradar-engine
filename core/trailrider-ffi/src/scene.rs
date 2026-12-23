@@ -427,6 +427,9 @@ struct ResortFrame {
     /// What a tap can pick, in the scene: each lift's line a little over the ground, each piste's line or
     /// outer ring on it, with what the map says of them.
     lift_lines: Vec<Vec<[f64; 3]>>,
+    /// Each lift's whole line on the land, with its angle stations (ResortLift::whole), for the ways to a lift:
+    /// `lift_lines` follow the lift as drawn, straight between its stations but for a track.
+    lift_tracks: Vec<Vec<[f64; 3]>>,
     piste_lines: Vec<Option<Vec<[f64; 3]>>>,
     piste_rings: Vec<Option<Vec<[f64; 3]>>>,
     lifts: Vec<(LiftFacts, LiftInfo)>,
@@ -2033,6 +2036,7 @@ impl Scene {
         let lift_up = cable_height * lift_m * 0.6;
         let lift_lines: Vec<Vec<[f64; 3]>> =
             view.lifts.iter().map(|l| along(if l.path.is_empty() { &l.line } else { &l.path }, lift_up)).collect();
+        let lift_tracks: Vec<Vec<[f64; 3]>> = view.lifts.iter().map(|l| along(&l.whole, 0.0)).collect();
         let twin_lines: Vec<Vec<[f64; 3]>> = view.twins.iter().map(|t| along(&t.line, lift_up)).collect();
         let piste_lines: Vec<Option<Vec<[f64; 3]>>> = view.pistes.iter().map(|p| p.line.as_ref().map(|l| along(l, 0.0))).collect();
         let piste_rings: Vec<Option<Vec<[f64; 3]>>> = view
@@ -2084,6 +2088,7 @@ impl Scene {
         let pick_pistes = view.pistes.iter().map(|p| p.colour).zip(view.piste_info.iter().cloned()).collect();
         let resort = ResortFrame {
             lift_lines,
+            lift_tracks,
             piste_lines,
             piste_rings,
             lifts: pick_lifts,

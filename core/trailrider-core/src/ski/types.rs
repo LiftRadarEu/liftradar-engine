@@ -347,6 +347,10 @@ pub struct ResortLift {
     /// `lr`), for whether its resort is closed (ResortView::set_status). Only the core's: `open` says it.
     #[serde(skip)]
     pub resorts: Vec<String>,
+    /// Its whole line on the map, bottom first, bent at its angle stations whatever its kind (`path` is only a
+    /// track's, as the lift is drawn): where it really runs, for the ways to a lift. Only the core's.
+    #[serde(skip)]
+    pub whole: Vec<Point2>,
     /// Running (true: any of its items runs) or not (false: all of them are known not to, or every resort it
     /// belongs to is closed), as ResortView::set_status has it; none where nothing says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

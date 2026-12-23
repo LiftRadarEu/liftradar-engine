@@ -477,11 +477,13 @@ impl Network {
             let (ride, wait) = ride_s(lift);
             let ride = ride + wait;
             let climb = lift.top[1] - lift.bottom[1];
+            // Its own line, bent at its angle stations: a phone riding it is followed along it.
+            let line = if lift.line.len() >= 2 { lift.line.clone() } else { vec![lift.bottom, lift.top] };
             let up = |from, to, down| Edge {
                 from,
                 to,
                 what: EdgeWhat::Lift { lift: k, down },
-                line: if down { vec![lift.top, lift.bottom] } else { vec![lift.bottom, lift.top] },
+                line: if down { line.iter().rev().copied().collect() } else { line.clone() },
                 length_m: lift.length_m,
                 climb_m: if down { -climb } else { climb },
                 time_s: ride,
@@ -1088,6 +1090,39 @@ mod tests {
         assert_eq!(ridden(&routes[0]), ["lift 2", "down lift 2"]);
         // Off every line.
         assert!(net.riding(ground(500.0, 1000.0), None).is_none());
+    }
+
+    /// A lift's leg follows its own line through its angle station, up and down, at the length and time the map
+    /// has for it, and each leg starts where the last one ended.
+    #[test]
+    fn a_bent_lifts_leg_passes_its_angle_station() {
+        let (bottom, angle, top) = (ground(0.0, 2000.0), ground(300.0, 1000.0), ground(0.0, 0.0));
+        let line = vec![bottom, angle, top];
+        let length_m = along(&line);
+        let bent = NetLift { bottom, top, line, kind: LiftKind::Gondola, length_m, duration_s: Some(400.0), open: Some(true) };
+        let net = Network::build(
+            vec![
+                bent,
+                lift((900.0, 1000.0), (900.0, 0.0), LiftKind::Chair, Some(true)),
+                lift((10.0, 3000.0), (10.0, 2010.0), LiftKind::Chair, Some(true)),
+                lift((-10.0, 2010.0), (-900.0, 2010.0), LiftKind::Chair, Some(true)),
+            ],
+            vec![piste(&[(15.0, 0.0), (900.0, 990.0)], PisteColour::Blue, "Over")],
+        );
+        let up = net.routes(RouteStart::LiftTop(2), 1, RouteOptions::default()).expect("up the gondola and over");
+        let down = net.routes(RouteStart::LiftTop(0), 3, RouteOptions::default()).expect("down the gondola");
+        assert_eq!(ridden(&up[0]), ["lift 0", "piste [0]"]);
+        assert_eq!(ridden(&down[0]), ["down lift 0"]);
+        for (route, from, to) in [(&up[0], bottom, top), (&down[0], top, bottom)] {
+            let leg = &route.legs[0];
+            let at = |p: P3| leg.line.iter().position(|&q| q == p).unwrap_or_else(|| panic!("{p:?} in {:?}", leg.line));
+            assert!(at(from) < at(angle) && at(angle) < at(to), "{:?}", leg.line);
+            assert_eq!(leg.length_m, length_m);
+            assert!((leg.time_s - 520.0).abs() < 60.0, "its ride and its wait, and short walks: {}", leg.time_s);
+            for pair in route.legs.windows(2) {
+                assert_eq!(pair[0].line.last(), pair[1].line.first());
+            }
+        }
     }
 
     /// Down to a piste across the snow is skied, quicker than on foot; on the flat or up, walked.
