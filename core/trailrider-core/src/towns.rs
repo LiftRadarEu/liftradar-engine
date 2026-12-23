@@ -1,6 +1,7 @@
 //! The towns round a resort, so a village in its valley shows as one: a patch where it's built up, a
 //! few houses on it, the roads that matter and its name, from OpenFreeMap's vector tiles (OpenMapTiles'
-//! `building`, `landuse`, `transportation` and `place` layers, © OpenStreetMap contributors).
+//! `building`, `landuse`, `transportation`, `place` and `poi` layers, © OpenStreetMap contributors);
+//! and the huts and restaurants to eat at.
 //!
 //! Not every building is drawn. The land is cut into cells (`CELL_M`); a cell with a few buildings, or
 //! some in a residential area, is built up, and the built-up cells that hang together with enough
@@ -8,7 +9,7 @@
 //! stand on them as houses, at most three a cell. A barn or a hut alone on a slope is left out.
 //!
 //! The platform fetches OpenFreeMap's TileJSON (`TILEJSON_URL`) and the tiles it names, and hands
-//! them over as they come (decompressed: they're served gzipped); the rest is here. Only those four
+//! them over as they come (decompressed: they're served gzipped); the rest is here. Only those five
 //! layers of a tile are read, and the protobuf by hand: there's nothing else to read.
 
 /// OpenFreeMap's TileJSON: its `tiles` say where this week's tiles are.
@@ -167,14 +168,58 @@ pub struct Place {
     pub at: [f64; 2],
 }
 
+/// What kind of place to eat it is, the first the one kept of a place that's down as two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum EateryKind {
+    Hut,
+    Restaurant,
+    Cafe,
+    Bar,
+    Snack,
+}
+
+impl EateryKind {
+    /// OpenMapTiles' `subclass` (OpenStreetMap's own value); None for what serves no food or drink, an
+    /// unstaffed hut among them.
+    fn of(subclass: &str) -> Option<EateryKind> {
+        Some(match subclass {
+            "alpine_hut" => EateryKind::Hut,
+            "restaurant" => EateryKind::Restaurant,
+            "cafe" => EateryKind::Cafe,
+            "bar" | "pub" | "biergarten" => EateryKind::Bar,
+            "fast_food" => EateryKind::Snack,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            EateryKind::Hut => "hut",
+            EateryKind::Restaurant => "restaurant",
+            EateryKind::Cafe => "cafe",
+            EateryKind::Bar => "bar",
+            EateryKind::Snack => "snack",
+        }
+    }
+}
+
+/// A place to eat, in web mercator.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eatery {
+    pub name: String,
+    pub kind: EateryKind,
+    pub at: [f64; 2],
+}
+
 /// What a tile has of a town: its buildings' outlines, its residential areas' outlines, its roads (out
-/// of their tunnels) and its places' names.
+/// of their tunnels), its places' names and its places to eat.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Town {
     pub buildings: Vec<Outline>,
     pub areas: Vec<Outline>,
     pub roads: Vec<Road>,
     pub places: Vec<Place>,
+    pub eateries: Vec<Eatery>,
 }
 
 impl Town {
@@ -183,6 +228,7 @@ impl Town {
         self.areas.extend(other.areas);
         self.roads.extend(other.roads);
         self.places.extend(other.places);
+        self.eateries.extend(other.eateries);
     }
 }
 
@@ -213,7 +259,7 @@ pub fn decode(pbf: &[u8], [z, x, y]: [u32; 3]) -> Option<Town> {
                 _ => {}
             }
         }
-        if !matches!(name, "building" | "transportation" | "landuse" | "place") {
+        if !matches!(name, "building" | "transportation" | "landuse" | "place" | "poi") {
             continue;
         }
         let n = f64::from(1u32 << z);
@@ -256,6 +302,14 @@ pub fn decode(pbf: &[u8], [z, x, y]: [u32; 3]) -> Option<Town> {
                         continue;
                     }
                     town.places.push(Place { name: place_name.to_owned(), class, at: merc(&point) });
+                }
+            } else if name == "poi" && kind == 1 {
+                let (Some(kind), Some(own_name)) = (tag("subclass").and_then(EateryKind::of), tag("name")) else { continue };
+                for point @ [px, py] in parts(geometry)?.into_iter().flatten() {
+                    if px < 0 || py < 0 || px as f64 >= extent || py as f64 >= extent {
+                        continue;
+                    }
+                    town.eateries.push(Eatery { name: own_name.to_owned(), kind, at: merc(&point) });
                 }
             } else if name == "building" && kind == 3 {
                 for ring in parts(geometry)?.into_iter().filter(|r| r.len() >= 3) {
@@ -598,6 +652,31 @@ pub fn labels(places: &[Place], square: &Square, villages: &Villages) -> Vec<Pla
     out
 }
 
+/// A place to eat on the square: where it stands, in ground metres from the middle, and whether that's in a village.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EateryAt {
+    pub name: String,
+    pub kind: EateryKind,
+    pub x: f64,
+    pub z: f64,
+    pub in_village: bool,
+}
+
+/// The places to eat on the square, each once: a hut is often down as a restaurant too, a little way off.
+pub fn eateries(eateries: &[Eatery], square: &Square, villages: &Villages) -> Vec<EateryAt> {
+    let mut sorted: Vec<&Eatery> = eateries.iter().collect();
+    sorted.sort_by_key(|e| e.kind);
+    let mut out: Vec<EateryAt> = Vec::new();
+    for e in sorted {
+        let [x, z] = square.ground(e.at);
+        if !square.holds([x, z]) || out.iter().any(|o| o.name == e.name && (o.x - x).hypot(o.z - z) < 300.0) {
+            continue;
+        }
+        out.push(EateryAt { name: e.name.clone(), kind: e.kind, x, z, in_village: villages.near([x, z]) });
+    }
+    out
+}
+
 /// The footprint of a house model's walls at size 1, in square metres (look.json's `resort.treeM`
 /// metres a unit: the house is 8.6 by 7.2 units, PROP_SIZE 12 tall).
 const HOUSE_AREA_M2: f64 = 140.0;
@@ -890,6 +969,27 @@ mod tests {
         assert_eq!(town.places.len(), 1, "the village on the tile, not the dwelling or one in the margin");
         assert_eq!(town.places[0].name, "Zwieselstein");
         assert_eq!(town.places[0].class, PlaceClass::Village);
+    }
+
+    #[test]
+    fn places_to_eat_are_read_once_each() {
+        let poi = layer_tile(
+            "poi",
+            &[
+                point(&[0, 1, 1, 3], [510, 600]),
+                point(&[0, 0, 1, 3], [500, 600]),
+                point(&[0, 2, 1, 3], [500, 600]),
+                point(&[0, 0], [900, 600]),
+                point(&[0, 0, 1, 3], [-20, 600]),
+            ],
+            &["subclass", "name"],
+            &["alpine_hut", "restaurant", "wilderness_hut", "Tuxerjoch Haus"],
+        );
+        let town = decode(&poi, [14, 8192, 8192]).expect("a tile");
+        assert_eq!(town.eateries.len(), 2, "not the unstaffed, the unnamed, nor the one in the margin");
+        let at = eateries(&town.eateries, &EQUATOR, &Villages::default());
+        assert_eq!(at.len(), 1, "one place, down as two");
+        assert_eq!((at[0].kind, at[0].in_village), (EateryKind::Hut, false));
     }
 
     #[test]

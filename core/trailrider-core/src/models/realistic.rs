@@ -4,7 +4,8 @@
 //! trees fits it; far away it has fewer sides, as every model does (shapes.rs, `far`).
 
 use super::scenery::{PROP_SIZE, SINK};
-use super::shapes::{Mesh, Shapes, build};
+use super::shapes::{Color, Mesh, Shapes, build, is_far};
+use crate::math::Vec3;
 
 /// Tiers of branches from the bottom up: each one's bottom and height, as parts of the size, and
 /// its radius. Close together and overlapping, so the tree reads as one mass of branches.
@@ -83,4 +84,57 @@ pub fn spruce() -> Mesh {
 }
 pub fn snowy_spruce() -> Mesh {
     build(|s| draw_spruce(s, true))
+}
+
+/// A sharp-edged box between two opposite corners: few triangles, as there are thousands of houses.
+fn block(s: Shapes, [x0, y0, z0]: Vec3, [x1, y1, z1]: Vec3, color: Color) {
+    s.prism(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], z0, z1, color);
+}
+
+/// An alpine house in winter: a low storey in `base`, one in `upper` over it, small dark windows, a balcony
+/// and a wide, low roof under its snow (off-white: the sky turns white blue in the shade). Its walls as wide and deep as the cartoon house's, so the same towns fit it.
+fn draw_chalet(s: Shapes, base: Color, upper: Color) {
+    let (w, d) = (PROP_SIZE * 0.36, PROP_SIZE * 0.3);
+    let (floor, eaves, peak) = (2.5, 4.7, 7.0);
+    block(s, [-w, -SINK, -d], [w, floor, d], base);
+    s.prism(&[[-w, floor], [w, floor], [w, eaves], [0.0, peak], [-w, eaves]], -d - 0.1, d + 0.1, upper);
+    // The roof's boards and the snow on them, both past the walls all round.
+    let (over, z) = (w * 1.3, d + 1.3);
+    let drop = eaves - (over - w) * (peak - eaves) / w;
+    let roof = |y: f64, thick: f64, over: f64, z: f64, color: Color| {
+        s.prism(&[[-over, drop + y], [0.0, peak + y], [0.0, peak + y + thick], [-over, drop + y + thick]], -z, z, color);
+        s.prism(&[[0.0, peak + y], [over, drop + y], [over, drop + y + thick], [0.0, peak + y + thick]], -z, z, color);
+    };
+    roof(0.05, 0.25, over, z, "boot");
+    roof(0.3, 0.6, over * 0.98, z - 0.1, "birch");
+    // Too small to see from far away.
+    if is_far() {
+        return;
+    }
+    for y in [0.9, 3.0] {
+        for x in [-2.7, -0.55, 1.6] {
+            block(s, [x, y, -d - 0.16], [x + 1.1, y + 1.0, d + 0.16], "liftDark");
+        }
+        for z in [-2.2, 1.1] {
+            block(s, [-w - 0.06, y, z], [w + 0.06, y + 1.0, z + 1.1], "liftDark");
+        }
+    }
+    // The balcony, its rail in front of the upper windows' lower half.
+    block(s, [-w, floor - 0.1, d], [w, floor + 0.1, d + 1.0], "boot");
+    block(s, [-w, floor + 0.1, d + 0.85], [w, floor + 0.8, d + 1.0], "boot");
+    block(s, [1.5, eaves, -1.9], [2.3, peak + 1.1, -1.1], "stoneDark");
+    block(s, [1.4, peak + 1.1, -2.0], [2.4, peak + 1.45, -1.0], "birch");
+}
+
+/// Plastered below and wood above, as most are.
+pub fn house() -> Mesh {
+    build(|s| draw_chalet(s, "plaster", "boot"))
+}
+/// All old wood on a stone foot: a farm, or a hut by the piste.
+pub fn house_wood() -> Mesh {
+    build(|s| draw_chalet(s, "stoneDark", "boot"))
+}
+/// Plastered all the way up.
+pub fn house_plaster() -> Mesh {
+    build(|s| draw_chalet(s, "stone", "plaster"))
 }

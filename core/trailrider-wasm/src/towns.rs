@@ -55,6 +55,16 @@ struct LabelOut {
     at: [f64; 3],
 }
 
+/// A place to eat: `kind` as EateryKind::name has it; whether it's in a village; where it stands, on the land.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EateryOut {
+    name: String,
+    kind: &'static str,
+    in_village: bool,
+    at: [f64; 3],
+}
+
 /// What `Towns.build` gives, in ground metres from the land's middle (x east, z south).
 #[derive(Serialize)]
 struct Built {
@@ -66,6 +76,7 @@ struct Built {
     /// The roads that matter (towns::valley_roads), the smaller ones first.
     roads: Vec<RoadOut>,
     labels: Vec<LabelOut>,
+    eateries: Vec<EateryOut>,
 }
 
 /// OpenFreeMap's TileJSON, which says where this week's tiles are.
@@ -142,6 +153,10 @@ impl Towns {
                     },
                     name: l.name,
                 })
+                .collect(),
+            eateries: towns::eateries(&self.town.eateries, &square, &villages)
+                .into_iter()
+                .map(|e| EateryOut { at: [e.x, ground_at([e.x, e.z]), e.z], kind: e.kind.name(), in_village: e.in_village, name: e.name })
                 .collect(),
         };
         Ok(serde_json::to_string(&built).expect("towns are JSON"))
