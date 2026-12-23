@@ -9,8 +9,11 @@ import tgpu from 'typegpu';
 import * as d from 'typegpu/data';
 import type { MapStyle } from '../animation-api';
 import { rgb, speedRampData } from './common.ts';
+import { frustum } from './cull.ts';
+import { beginFrame, endFrame, overFrame } from './framePass.ts';
 import { CableParams, GROOVE_LAYOUT, GROOVE_WGSL, GrooveParams, LINES_LAYOUT, LINES_WGSL, TrailParams } from './generated/shaders.ts';
 import { LOOK } from './look.ts';
+import { FOVY } from './orbit.ts';
 import { createPointerLayer, type Pointer } from './pointer.ts';
 import { realLook } from './realistic.ts';
 import { bindGroup, bindGroupLayout, dataTexture, uniformBuffer } from './shaderBindings.ts';
@@ -55,6 +58,8 @@ export async function createDayScene(
   ground: Ground,
   map: MapStyle = 'cartoon',
   keepPixels = false,
+  /** All of a frame in one pass, what isn't seen left out: far quicker on a phone. Only for a stage of solid models. */
+  lean = false,
 ) {
   const root = await tgpu.init();
   const context = root.configureContext({
@@ -119,18 +124,6 @@ export async function createDayScene(
   const trailBind = linesBind(noCable, dataTexture(device, new Float32Array(8)).createView());
   // The pistes' names on the snow (snowNames.ts), with the land.
   const snowNames = createSnowNamesLayer(device, colorFormat, DEPTH_FORMAT, SAMPLES);
-
-  /** A raw render pass over the frame, kept as drawn. */
-  const overFrame = (color: GPUTextureView, depth: GPUTextureView, draw: (pass: GPURenderPassEncoder) => void) => {
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: color, loadOp: 'load', storeOp: 'store' }],
-      depthStencilAttachment: { view: depth, depthLoadOp: 'load', depthStoreOp: 'store' },
-    });
-    draw(pass);
-    pass.end();
-    device.queue.submit([encoder.finish()]);
-  };
 
   // Lift cables, as thin lines in the scene.
   const liftColor = rgb(fantasy ? LOOK.fantasyMap.rope : LOOK.lift.cable);
@@ -201,6 +194,7 @@ export async function createDayScene(
   const grooveBuffer = uniformBuffer(device, grooveParams.data);
   const grooveBind = bindGroup(device, grooveLayout, GROOVE_LAYOUT, { groove: { buffer: grooveBuffer }, points: pointView, runs: runView });
   const trackView = (root.unwrap(tracks.texture as never) as unknown as GPUTexture).createView();
+  let tracksClear = false;
   const maxCount = Math.max(...runs.map((r) => r.count));
 
   return {
@@ -240,21 +234,27 @@ export async function createDayScene(
         grooveParams.halfM = grooves.halfM;
         device.queue.writeBuffer(grooveBuffer, 0, grooveParams.data);
       }
-      const encoder = device.createCommandEncoder();
-      const groovePass = encoder.beginRenderPass({
-        colorAttachments: [{ view: trackView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }],
-      });
-      if (grooves) {
-        groovePass.setPipeline(groovePipeline);
-        groovePass.setBindGroup(0, grooveBind);
-        groovePass.draw(6, runs.length * maxCount);
+      // The tracks: with none, cleared once.
+      if (grooves || !tracksClear) {
+        tracksClear = !grooves;
+        const encoder = device.createCommandEncoder();
+        const groovePass = encoder.beginRenderPass({
+          colorAttachments: [{ view: trackView, clearValue: [0, 0, 0, 0], loadOp: 'clear', storeOp: 'store' }],
+        });
+        if (grooves) {
+          groovePass.setPipeline(groovePipeline);
+          groovePass.setBindGroup(0, grooveBind);
+          groovePass.draw(6, runs.length * maxCount);
+        }
+        groovePass.end();
+        device.queue.submit([encoder.finish()]);
       }
-      groovePass.end();
-      device.queue.submit([encoder.finish()]);
+      const onePass = lean && !pointers.length;
+      if (onePass) beginFrame(device, color, depth, targets.resolved(), targets.sky());
       terrain.draw(land, color, depth);
       const heights = terrain.heights;
       if (snow && heights) {
-        overFrame(color, depth, (pass) =>
+        overFrame(device, color, depth, (pass) =>
           snowNames.draw(pass, { ...land, eye: [land.eye.x, land.eye.y, land.eye.z] }, heights, snow.ems, snow.fades, snow.kinds),
         );
       }
@@ -267,11 +267,20 @@ export async function createDayScene(
         scale,
         time: realTime,
         look: map === 'realistic' ? realLook() : undefined,
+        ...(lean
+          ? {
+              cull: {
+                seen: frustum(Array.from(value.viewProj as unknown as ArrayLike<number>)),
+                eye: [land.eye.x, land.eye.y, land.eye.z] as const,
+                pxPerM: value.viewPx.y / (2 * Math.tan(FOVY / 2)),
+              },
+            }
+          : {}),
       };
       figures.drawTrees(frame, color, depth);
       if (showLifts) {
         figures.drawFixed(frame, color, depth);
-        overFrame(color, depth, (pass) => {
+        overFrame(device, color, depth, (pass) => {
           cables?.draw(value.viewProj, value.viewPx, pass);
           for (const layer of pickedCables) layer.draw(value.viewProj, value.viewPx, pass);
         });
@@ -291,7 +300,7 @@ export async function createDayScene(
         trail.outline = TRAIL_OUTLINE;
         trail.ramp = ramp;
         device.queue.writeBuffer(trailBuffer, 0, trail.data);
-        overFrame(color, depth, (pass) => {
+        overFrame(device, color, depth, (pass) => {
           pass.setPipeline(trailPipeline);
           pass.setBindGroup(0, trailBind);
           pass.draw(6, runs.length * (value.trailCount + 1) * (1 + value.outlined));
@@ -299,7 +308,8 @@ export async function createDayScene(
       }
       figures.drawMoving(frame, color, depth);
       if (pointers.length) marker.draw(frame, pointers, realTime, color, depth);
-      targets.present();
+      if (onePass) endFrame(device);
+      targets.present(onePass);
     },
   };
 }

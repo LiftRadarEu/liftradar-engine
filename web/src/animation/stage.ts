@@ -3,6 +3,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import type * as d from 'typegpu/data';
+import type { Cull } from './cull.ts';
 import type { ModelName } from './models.ts';
 import type { ModelLookValue } from './realistic.ts';
 
@@ -28,6 +29,8 @@ export type FigureFrame = {
   time?: number; // time: real seconds
   /** How the solid models are lit; cartoon when unset (realistic.ts). */
   look?: ModelLookValue;
+  /** Set, the solid models out of its sight or too small to see are left out, and the small ones simpler. */
+  cull?: Cull;
 };
 
 export type Stage = {

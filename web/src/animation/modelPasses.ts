@@ -4,6 +4,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import { rgb } from './common.ts';
+import { overFrame } from './framePass.ts';
 import { MODELS_LAYOUT, MODELS_WGSL, ModelParams } from './generated/shaders.ts';
 import { LOOK } from './look.ts';
 import { FOVY } from './orbit.ts';
@@ -66,6 +67,8 @@ export type ModelDraw = {
   vertexCount: number;
   instances: GPUBuffer;
   count: number;
+  /** The first of them, 0 when unset. */
+  first?: number;
   unit: number;
   /** A figure's bones (a row an instance) and its height for the smallest size on screen. */
   bones?: GPUTextureView;
@@ -88,42 +91,37 @@ export function createModelPasses(root: TgpuRoot, depthFormat: GPUTextureFormat,
       if (d.count === 0) return;
       const look = frame.look ?? TOON_LOOK;
       const bones = d.bones ?? noBones;
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: color, loadOp: 'load', storeOp: 'store' }],
-        depthStencilAttachment: { view: depth, depthLoadOp: 'load', depthStoreOp: 'store' },
+      overFrame(device, color, depth, (pass) => {
+        pass.setVertexBuffer(0, d.vertices);
+        pass.setVertexBuffer(1, d.instances);
+        // On the realistic map, no outline: only the body.
+        for (const { name, params, buffer, binds } of look.realistic ? [passes[1]!] : passes) {
+          const flat = name !== 'body';
+          params.viewProj = frame.viewProj;
+          params.sunDir = frame.sunDir;
+          params.unit = d.unit;
+          params.sunColor = frame.sunColor;
+          params.grow = name === 'halo' ? HALO_WIDTH : name === 'outline' ? INK_WIDTH : 0;
+          params.flatColor = name === 'halo' ? HALO : INK;
+          params.flat = flat ? 1 : 0;
+          params.realistic = look.realistic;
+          params.exposure = look.exposure;
+          params.tonemap = look.tonemap;
+          params.sunStrength = look.sunStrength;
+          params.skyStrength = look.skyStrength;
+          params.viewPxY = frame.viewPx.y;
+          params.height = d.height ?? 1;
+          params.inkPx = name === 'halo' ? HALO_PX : name === 'outline' ? INK_PX : 0;
+          params.pxPerUnitDepth = PX_PER_UNIT_DEPTH;
+          params.seconds = (frame.time ?? 0) % 3600; // what pulses (models.wgsl), kept small for f32
+          device.queue.writeBuffer(buffer, 0, params.data);
+          const bind = binds.get(bones) ?? bindGroup(device, p.layout, MODELS_LAYOUT, { model: { buffer }, bones });
+          binds.set(bones, bind);
+          pass.setPipeline(p[name]);
+          pass.setBindGroup(0, bind);
+          pass.draw(d.vertexCount, d.count, 0, d.first ?? 0);
+        }
       });
-      pass.setVertexBuffer(0, d.vertices);
-      pass.setVertexBuffer(1, d.instances);
-      // On the realistic map, no outline: only the body.
-      for (const { name, params, buffer, binds } of look.realistic ? [passes[1]!] : passes) {
-        const flat = name !== 'body';
-        params.viewProj = frame.viewProj;
-        params.sunDir = frame.sunDir;
-        params.unit = d.unit;
-        params.sunColor = frame.sunColor;
-        params.grow = name === 'halo' ? HALO_WIDTH : name === 'outline' ? INK_WIDTH : 0;
-        params.flatColor = name === 'halo' ? HALO : INK;
-        params.flat = flat ? 1 : 0;
-        params.realistic = look.realistic;
-        params.exposure = look.exposure;
-        params.tonemap = look.tonemap;
-        params.sunStrength = look.sunStrength;
-        params.skyStrength = look.skyStrength;
-        params.viewPxY = frame.viewPx.y;
-        params.height = d.height ?? 1;
-        params.inkPx = name === 'halo' ? HALO_PX : name === 'outline' ? INK_PX : 0;
-        params.pxPerUnitDepth = PX_PER_UNIT_DEPTH;
-        params.seconds = (frame.time ?? 0) % 3600; // what pulses (models.wgsl), kept small for f32
-        device.queue.writeBuffer(buffer, 0, params.data);
-        const bind = binds.get(bones) ?? bindGroup(device, p.layout, MODELS_LAYOUT, { model: { buffer }, bones });
-        binds.set(bones, bind);
-        pass.setPipeline(p[name]);
-        pass.setBindGroup(0, bind);
-        pass.draw(d.vertexCount, d.count);
-      }
-      pass.end();
-      device.queue.submit([encoder.finish()]);
     },
   };
 }

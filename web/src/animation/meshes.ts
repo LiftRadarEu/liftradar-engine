@@ -5,12 +5,18 @@
 // yaw, pitch + stretch + size.
 
 import type { TgpuRoot } from 'typegpu';
+import { type Cull, reachOf, simpler } from './cull.ts';
 import { LOOK } from './look.ts';
 import { createModelPasses } from './modelPasses.ts';
 import { cableLoop, type Mesh, type ModelName, model, PROP_SIZE, painted } from './models.ts';
 import type { FigureFrame, LiftType, Mark, Pine, Pylon, Stage, Station, Vec3 } from './stage.ts';
 
 const FLOATS = 8;
+// With a frame's `cull`, by how many pixels a model reaches from its middle: smaller than the first it's left out,
+// smaller than the second it's drawn simpler.
+const LEAST_PX = 0.6;
+const SIMPLE_PX = 8;
+const SIMPLE_CELLS = 14;
 
 /** `status`: a lift station's, painting its canopy (models.wgsl): 0 none, 1 open, 2 closed. */
 export type Instance = { at: Vec3; yaw: number; pitch?: number; stretch?: number; size?: number; status?: number };
@@ -31,6 +37,40 @@ export function createMeshLayer(
   const instances = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   const passes = createModelPasses(root, depthFormat, 'mesh', FLOATS * 4, [0, 16]);
   let count = 0;
+  const reach = reachOf(mesh);
+  let simple: { vertices: GPUBuffer; count: number } | null = null;
+  const simpleMesh = () => {
+    if (simple) return simple;
+    const less = simpler(mesh, SIMPLE_CELLS);
+    const data = painted(less);
+    const made = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(made, 0, data);
+    simple = { vertices: made, count: less.count };
+    return simple;
+  };
+  const kept = new Float32Array(data.length);
+  /** Puts the instances worth drawing in the buffer, those to draw whole first; how many of each. */
+  const sort = ({ seen, eye, pxPerM }: Cull, u: number): [number, number] => {
+    let [whole, small] = [0, 0];
+    for (let k = 0; k < count; k++) {
+      const i = k * FLOATS;
+      const at = [data[i]!, data[i + 1]!, data[i + 2]!] as const;
+      const row = data.subarray(i, i + FLOATS);
+      // A status ball keeps its size on the screen (models.wgsl).
+      if (row[7]! > 9.5) {
+        kept.set(row, whole++ * FLOATS);
+        continue;
+      }
+      const r = (reach + Math.abs(row[5]!)) * row[6]! * u;
+      if (!seen(at, r)) continue;
+      const px = (r * pxPerM) / Math.max(1, Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]));
+      if (px < LEAST_PX) continue;
+      // The simpler ones from the end back.
+      if (px < SIMPLE_PX) kept.set(row, kept.length - ++small * FLOATS);
+      else kept.set(row, whole++ * FLOATS);
+    }
+    return [whole, small];
+  };
 
   return {
     clear() {
@@ -44,6 +84,16 @@ export function createMeshLayer(
     },
     draw(frame: FigureFrame, color: GPUTextureView, depth: GPUTextureView) {
       const u = typeof unit === 'number' ? unit : unit();
+      if (frame.cull) {
+        const [whole, small] = sort(frame.cull, u);
+        if (whole + small) device.queue.writeBuffer(instances, 0, kept);
+        passes.draw(frame, { vertices, vertexCount: mesh.count, instances, count: whole, unit: u }, color, depth);
+        if (!small) return;
+        const { vertices: less, count: vertexCount } = simpleMesh();
+        const first = kept.length / FLOATS - small;
+        passes.draw(frame, { vertices: less, vertexCount, instances, count: small, first, unit: u }, color, depth);
+        return;
+      }
       passes.draw(frame, { vertices, vertexCount: mesh.count, instances, count, unit: u }, color, depth);
     },
   };
