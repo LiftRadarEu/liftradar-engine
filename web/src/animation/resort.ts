@@ -271,7 +271,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     );
     // No route: one point, far off, and a run that never starts, so nothing of it is drawn.
     const nowhere = Float32Array.of(1e7, 0, 1e7, 0);
-    const scene = await createDayScene(canvas, nowhere, [{ offset: 0, count: 1, start: 1e9 }], stage, 1, 'snow', 'realistic');
+    const scene = await createDayScene(canvas, nowhere, [{ offset: 0, count: 1, start: 1e9 }], stage, 1, 'snow', 'realistic', false, true);
     if (destroyed) {
       scene.destroy();
       return;

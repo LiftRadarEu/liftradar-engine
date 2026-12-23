@@ -9,6 +9,7 @@ import type { TgpuRoot } from 'typegpu';
 import * as d from 'typegpu/data';
 import type { MapStyle } from '../animation-api';
 import { rgb } from './common.ts';
+import { overFrame } from './framePass.ts';
 import {
   FINISH_LAYOUT,
   FINISH_WGSL,
@@ -196,6 +197,7 @@ export function createTerrainLayer(
       const indices = gridIndices(device, n);
       const indexCount = (n - 1) * (n - 1) * 6;
       const lightTarget = lightMap.createView();
+      let shadedBy = '';
 
       draw = (value, color, depth) => {
         shadow.sunDir = value.sunDir;
@@ -220,26 +222,30 @@ export function createTerrainLayer(
           device.queue.writeBuffer(realBuffer, 0, real.data);
         }
 
-        const encoder = device.createCommandEncoder();
-        const shadows = encoder.beginRenderPass({ colorAttachments: [{ view: lightTarget, loadOp: 'clear', storeOp: 'store' }] });
-        shadows.setPipeline(shadowPipeline);
-        shadows.setBindGroup(0, shadowBind);
-        shadows.draw(3);
-        shadows.end();
-        const pass = encoder.beginRenderPass({
-          colorAttachments: [{ view: color, clearValue: [...skyRgba], loadOp: 'clear', storeOp: 'store' }],
-          depthStencilAttachment: { view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'store' },
-        });
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, terrainBind);
-        pass.setIndexBuffer(indices, 'uint32');
-        pass.drawIndexed(indexCount);
-        if (skyPipeline) {
-          pass.setPipeline(skyPipeline);
-          pass.draw(3);
+        const { sunDir } = value;
+        const sun = [sunDir.x, sunDir.y, sunDir.z].join();
+        // Only when the sun has moved.
+        if (sun !== shadedBy) {
+          shadedBy = sun;
+          const encoder = device.createCommandEncoder();
+          const shadows = encoder.beginRenderPass({ colorAttachments: [{ view: lightTarget, loadOp: 'clear', storeOp: 'store' }] });
+          shadows.setPipeline(shadowPipeline);
+          shadows.setBindGroup(0, shadowBind);
+          shadows.draw(3);
+          shadows.end();
+          device.queue.submit([encoder.finish()]);
         }
-        pass.end();
-        device.queue.submit([encoder.finish()]);
+        const drawLand = (pass: GPURenderPassEncoder) => {
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(0, terrainBind);
+          pass.setIndexBuffer(indices, 'uint32');
+          pass.drawIndexed(indexCount);
+          if (skyPipeline) {
+            pass.setPipeline(skyPipeline);
+            pass.draw(3);
+          }
+        };
+        overFrame(device, color, depth, drawLand, [...skyRgba]);
       };
     },
 
@@ -377,21 +383,30 @@ export function createTargets(
       }
       return { color: color.createView(), depth: depth.createView() };
     },
-    present() {
+    /** Where the frame is resolved to, to draw it in one pass (framePass.ts); then `present(true)`. */
+    resolved() {
+      return resolved ? resolved.texture.createView() : context.getCurrentTexture().createView();
+    },
+    /** What the frame is cleared to. */
+    sky(): number[] {
+      return [...(map === 'fantasy' ? FANTASY_SKY_RGBA : SKY_RGBA)];
+    },
+    present(isResolved = false) {
       const encoder = device.createCommandEncoder();
       const screen = context.getCurrentTexture().createView();
-      encoder
-        .beginRenderPass({
-          colorAttachments: [
-            {
-              view: color!.createView(),
-              resolveTarget: resolved ? resolved.texture.createView() : screen,
-              loadOp: 'load',
-              storeOp: 'store',
-            },
-          ],
-        })
-        .end();
+      if (!isResolved)
+        encoder
+          .beginRenderPass({
+            colorAttachments: [
+              {
+                view: color!.createView(),
+                resolveTarget: resolved ? resolved.texture.createView() : screen,
+                loadOp: 'load',
+                storeOp: 'store',
+              },
+            ],
+          })
+          .end();
       if (finish && resolved) {
         finishParams.vignette = REAL.vignette;
         device.queue.writeBuffer(finishBuffer, 0, finishParams.data);
