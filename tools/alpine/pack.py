@@ -1,6 +1,8 @@
 """A resort's land for the alpine 3D map (docs/alpine-plan.md), as files the viewer loads whole:
 
   python tools/alpine/pack.py at/hintertux --out web/public/alpine
+  python tools/alpine/pack.py --all --out <dir>    every resort with an outline that has no pack there yet, or
+                                                   whose outline has moved since, a few at once
 
 heights-5/-10/-20.gz   the resort's square, metres between points (a viewer takes one: its quality's)
 cover-10/-20.gz        near: forest, bare ground, ice, water, 0-255 each (ESA WorldCover)
@@ -17,7 +19,8 @@ The square is laid out as the core's plan_resort does: linear in Mercator, centr
 Needs numpy, pillow, pmtiles, rasterio, scipy. Terrain from Mapterhorn, cover from ESA WorldCover 2021. Mapterhorn asks
 for bulk reads from its PMTiles archives, not its tile server: only the parts wanted are read, close ones in one request.
 """
-import argparse, concurrent.futures, functools, gzip, hashlib, io, json, math, pathlib, urllib.error, urllib.request
+import argparse, concurrent.futures, contextlib, functools, gzip, hashlib, io, json, math, pathlib, shutil, time
+import urllib.error, urllib.request
 import numpy as np
 import rasterio
 from PIL import Image
@@ -30,6 +33,7 @@ EARTH = 40075016.686
 MARGIN_M = 800  # land round the outline, at least: look.json's resort.marginM
 HORIZON_MARGIN_M = 2500  # ...with --horizon
 FAR_KM = 64
+MOVED_M = 300  # a side of the outline's box further than this from the pack's: made again
 WIDE_M = 9000  # half a side; wider than this, no 5 m heights
 OUTLINES = "https://tiles.liftradar.eu/ski/v1/resorts.geojson"
 DEM = "https://download.mapterhorn.com/{name}.pmtiles"
@@ -48,10 +52,17 @@ def get(url, start=None, length=None):
     headers = {"User-Agent": "Mozilla/5.0 (alpine pack builder)"}
     if start is not None:
         headers["Range"] = f"bytes={start}-{start + length - 1}"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
-        if start is not None and response.status != 206:
-            raise SystemExit(f"{url} doesn't answer with a part of the file")
-        return response.read()
+    for wait in (2, 10, 30, None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+                if start is not None and response.status != 206:
+                    raise RuntimeError(f"{url} doesn't answer with a part of the file")
+                return response.read()
+        except OSError as err:
+            # Missing is missing; anything else (a dropped connection, a busy server) is worth another try.
+            if wait is None or getattr(err, "code", None) in (403, 404):
+                raise
+            time.sleep(wait)
 
 
 def points(c):
@@ -66,19 +77,21 @@ def merc(lon, lat):
     return (lon + 180) / 360, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2
 
 
+@functools.cache
+def outlines():
+    return {f["properties"]["id"]: f["geometry"] for f in json.loads(get(OUTLINES))["features"]}
+
+
 def frame(resort):
-    """The middle of the outline's box (Mercator 0-1), ground metres a Mercator unit, half its side in metres."""
-    for f in json.loads(get(OUTLINES))["features"]:
-        if f["properties"]["id"] == resort:
-            ps = list(points(f["geometry"]["coordinates"]))
-            break
-    else:
-        raise SystemExit(f"no outline for {resort}")
+    """The outline's box (west, south, east, north), its middle (Mercator 0-1), ground metres a Mercator unit, half its side in metres."""
+    if resort not in outlines():
+        raise RuntimeError(f"no outline for {resort}")
+    ps = list(points(outlines()[resort]["coordinates"]))
     w, e = min(p[0] for p in ps), max(p[0] for p in ps)
     s, n = min(p[1] for p in ps), max(p[1] for p in ps)
     scale = math.cos(math.radians((s + n) / 2)) * EARTH
     (x0, y0), (x1, y1) = merc(w, n), merc(e, s)
-    return ((x0 + x1) / 2, (y0 + y1) / 2), scale, max(x1 - x0, y1 - y0) / 2 * scale
+    return (w, s, e, n), ((x0 + x1) / 2, (y0 + y1) / 2), scale, max(x1 - x0, y1 - y0) / 2 * scale
 
 
 class Archive:
@@ -96,7 +109,7 @@ class Archive:
         self.leaves = {}
         self.header = deserialize_header(start[:127])
         if self.header["internal_compression"] != Compression.GZIP:
-            raise SystemExit(f"{self.url}: its directories aren't gzipped")
+            raise RuntimeError(f"{self.url}: its directories aren't gzipped")
         at, length = self.header["root_offset"], self.header["root_length"]
         self.root = deserialize_directory(start[at:at + length])
 
@@ -128,7 +141,7 @@ def dem_place(z, x, y):
         if place := source.find(z, x, y):
             return source.url, place, z
         if z <= 8:
-            raise SystemExit(f"no heights at {z}/{x}/{y}")
+            raise RuntimeError(f"no heights at {z}/{x}/{y}")
         z, x, y = z - 1, x // 2, y // 2
 
 
@@ -141,7 +154,7 @@ def read_places(places):
             last[2] = max(last[2], offset + length)
         else:
             runs.append([url, offset, offset + length])
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
         read = list(pool.map(lambda r: get(r[0], r[1], r[2] - r[1]), runs))
     out = {}
     for url, (offset, length) in places:
@@ -254,20 +267,15 @@ def add_horizon(out, meta, centre, scale):
     return wide
 
 
-def main():
-    args = argparse.ArgumentParser()
-    args.add_argument("resort")
-    args.add_argument("--out", required=True)
-    args.add_argument("--horizon", action="store_true")
-    args = args.parse_args()
-    out = pathlib.Path(args.out) / args.resort
+def build(resort, folder, horizon=False):
+    out = pathlib.Path(folder) / resort
     out.mkdir(parents=True, exist_ok=True)
-    centre, scale, box = frame(args.resort)
+    around, centre, scale, box = frame(resort)
     # A whole number of 40 m, so every step (5, 10, 20) lands on the same corners.
-    half = math.ceil((box + (HORIZON_MARGIN_M if args.horizon else MARGIN_M)) / 40) * 40
-    print(f"{args.resort}: {2 * half / 1000:.1f} km a side")
+    half = math.ceil((box + (HORIZON_MARGIN_M if horizon else MARGIN_M)) / 40) * 40
+    print(f"{resort}: {2 * half / 1000:.1f} km a side")
     fine = heights(centre, scale, half, 2 * half // 5 + 1, 14)
-    meta = {"v": 1, "resort": args.resort, "halfM": half, "marginM": half - box, "credits": CREDITS}
+    meta = {"v": 1, "resort": resort, "halfM": half, "marginM": half - box, "box": around, "credits": CREDITS}
     smooth = {5: fine, 10: gaussian_filter(fine, 0.7)[::2, ::2], 20: gaussian_filter(fine, 1.4)[::4, ::4]}
     # A wide resort at 5 m would be over 10 MB: its light is as fine as its grid.
     if half > WIDE_M:
@@ -276,14 +284,68 @@ def main():
     near = cover(centre, scale, half, 2 * half // 10 + 1)
     meta["cover"] = {"10": write_cover(out / "cover-10.gz", near), "20": write_cover(out / "cover-20.gz", near[:, ::2, ::2])}
     wide = None
-    if args.horizon:
+    if horizon:
         meta["farHalfM"] = FAR_KM * 500
         wide = add_horizon(out, meta, centre, scale)
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     for k, name in enumerate(["forest", "bare", "ice", "water"]):
-        print(f"  {name}: {near[k].mean():.0%} near" + (f", {wide[k].mean():.0%} far" if args.horizon else ""))
+        print(f"  {name}: {near[k].mean():.0%} near" + (f", {wide[k].mean():.0%} far" if horizon else ""))
     for group in ("heights", "cover", "far", "farCover"):
         print(f"  {group}:", {k: f"{v['bytes'] / 1e6:.2f} MB" for k, v in meta.get(group, {}).items()})
 
 
-main()
+def build_quietly(resort, folder):
+    """build, for one of many: what it prints only when it fails, as (resort, seconds, error)."""
+    said, start = io.StringIO(), time.time()
+    try:
+        with contextlib.redirect_stdout(said):
+            build(resort, folder)
+        return resort, time.time() - start, None
+    except Exception as err:
+        # Half a pack is worse than none: without meta.json the viewer draws the land as before.
+        shutil.rmtree(pathlib.Path(folder) / resort)
+        return resort, time.time() - start, f"{type(err).__name__}: {err}"
+
+
+def up_to_date(resort, folder):
+    """Whether its pack is there, for about the outline it has now. A small change can wait: the viewer goes by the pack's box."""
+    meta = pathlib.Path(folder) / resort / "meta.json"
+    if not meta.exists():
+        return False
+    was = json.loads(meta.read_text()).get("box")
+    (w, s, e, n), _, scale, _ = frame(resort)
+    return bool(was) and all(abs(a - b) / 360 * k < MOVED_M for a, b, k in zip(was, (w, s, e, n), (scale, EARTH, scale, EARTH)))
+
+
+def build_all(folder, jobs):
+    todo = [r for r in outlines() if not up_to_date(r, folder)]
+    print(f"{len(todo)} packs to make, of {len(outlines())} resorts", flush=True)
+    failed = []
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        for i, done in enumerate(concurrent.futures.as_completed([pool.submit(build_quietly, r, folder) for r in todo]), 1):
+            resort, seconds, error = done.result()
+            print(f"{i}/{len(todo)} {resort} {seconds:.0f} s" + (f" FAILED {error}" if error else ""), flush=True)
+            if error:
+                failed.append(resort)
+    if failed:
+        raise SystemExit(f"{len(failed)} failed (run it again to retry them): {', '.join(failed)}")
+
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("resort", nargs="?")
+    args.add_argument("--all", action="store_true")
+    args.add_argument("--jobs", type=int, default=6)
+    args.add_argument("--out", required=True)
+    args.add_argument("--horizon", action="store_true")
+    args = args.parse_args()
+    if args.all == bool(args.resort) or (args.all and args.horizon):
+        raise SystemExit("give a resort, or --all (without --horizon)")
+    if args.all:
+        build_all(args.out, args.jobs)
+    else:
+        build(args.resort, args.out, args.horizon)
+
+
+if __name__ == "__main__":
+    main()

@@ -177,22 +177,25 @@ const TILES = 'https://tiles.liftradar.eu';
 const on = (site: string | undefined) => (url: string) =>
   site && url.startsWith(TILES) ? site.replace(/\/$/, '') + url.slice(TILES.length) : url;
 
-/** The resort found in resorts.geojson, and what the core makes of it on the tiles under it, from `site`. */
+/** The resort found in resorts.geojson, and what the core makes of it on the tiles under it, from `site`; with a terrain
+ * pack's `box`, on that pack's land, though the outline may have changed since. */
 async function loadResort(
   id: string,
   marginM: number,
   site?: string,
   details: string[] = [],
   closed: string[] = [],
+  box?: [number, number, number, number],
 ): Promise<ResortViewData> {
   const at = on(site);
   const base = at(core.skiBase());
   const meta = await json<{ build: string; resorts: string; attribution: string }>(at(core.skiMetaUrl()));
   if (!meta) throw new Error('no ski tiles');
   const resorts = await (await fetched(`${base}${meta.resorts}?b=${meta.build}`))?.text();
-  const place = resorts && core.findResort(resorts, id);
-  if (!place) throw new Error(`no outline for ${id}`);
-  const xy = core.resortTiles(place);
+  const found = resorts && core.findResort(resorts, id);
+  if (!found) throw new Error(`no outline for ${id}`);
+  const xy = core.resortTiles(found);
+  const place = box ? JSON.stringify({ ...JSON.parse(found), box }) : found;
   const urls = Array.from({ length: xy.length / 2 }, (_, k) => at(core.skiTileUrl(xy[2 * k]!, xy[2 * k + 1]!, meta.build)));
   const texts = await Promise.all(urls.map(async (url) => (await (await fetched(url))?.text()) ?? ''));
   const tiles = core.mergeSkiTiles(meta.attribution, texts);
@@ -233,6 +236,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       options.base,
       options.details,
       options.closed,
+      pack?.box,
     );
     if (destroyed) return;
     // The towns round it, while the land loads (towns.ts); without them (offline, OpenFreeMap down) it's drawn bare.

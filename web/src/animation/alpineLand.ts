@@ -107,6 +107,8 @@ type PackMeta = {
   v: number;
   halfM: number;
   marginM: number;
+  /** The outline's box its square goes round (west, south, east, north), as it was then; none in the first packs. */
+  box?: [number, number, number, number];
   farHalfM?: number;
   heights: Record<string, HeightFile>;
   cover: Record<string, PackFile>;
@@ -126,6 +128,7 @@ export type AlpineLand = {
   /** Half the near square's side, metres, and the margin round the outline that makes it so. */
   halfM: number;
   marginM: number;
+  box?: PackMeta['box'];
   /** The near land at the tier's grid. */
   near: Square;
   /** The heights as loaded, for the light. */
@@ -233,6 +236,7 @@ export async function loadAlpine(base: string, resort: string, quality: AlpineQu
     tier,
     halfM: meta.halfM,
     marginM: meta.marginM,
+    ...(meta.box ? { box: meta.box } : {}),
     near,
     fine,
     round,
