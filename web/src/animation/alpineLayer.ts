@@ -243,6 +243,7 @@ export function createAlpineLayer(
       params.treesM = treesM;
       params.hazeM = land.round ? HAZE_M : HAZE_M * 2.5;
       params.treeBase = made.treeBase;
+      params.treeScale = made.treeScale;
       params.cut = land.round ? 0 : 1;
       device.queue.writeBuffer(paramsBuffer, 0, params.data);
       const seen = made.seen(Float64Array.from(viewProj), Float64Array.from(eye), detail);
@@ -279,7 +280,7 @@ export function createAlpineLayer(
         const [plot, fine, share] = [plots[k]!, plots[k + 1]!, plots[k + 2]!];
         let grown = planted.get(plot);
         if (!grown) {
-          if (performance.now() - started > PLANT_MS) {
+          if (!land.atOnce && performance.now() - started > PLANT_MS) {
             stats.growing = true;
             continue;
           }

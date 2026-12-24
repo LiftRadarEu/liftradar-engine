@@ -41,7 +41,7 @@ const [width, height] = spec.size;
 /** Where a request outside the dev server is kept. */
 function fixtureOf(url) {
   const u = new URL(url);
-  if (u.host === 'liftradar.eu' && u.pathname.startsWith('/ski/v1/')) {
+  if (['liftradar.eu', 'tiles.liftradar.eu'].includes(u.host) && u.pathname.startsWith('/ski/v1/')) {
     return resolve(shared, 'fixtures/inputs/ski', u.pathname.slice('/ski/v1/'.length));
   }
   return resolve(shared, 'fixtures/inputs/net', u.host + u.pathname);

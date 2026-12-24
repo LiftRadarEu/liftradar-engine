@@ -39,6 +39,14 @@
       "outline": 1.5,
       "fastKmh": 60
     },
+    "forest": {
+      "from": 0.3,
+      "to": 0.38,
+      "tint": [0.72, 0.85, 0.89],
+      "hollow": [0.8, 0.86, 0.96],
+      "hollowFrom": 0.85,
+      "hollowTo": 0.5
+    },
     "street": {
       "shade": 0.72,
       "lit": 1.06
@@ -142,10 +150,11 @@
     "sharedEdge": 0.9
   },
   "pines": {
-    "count": 800,
+    "count": 1500,
     "treelineM": 1900,
     "sizePx": 12,
-    "clearancePx": 10
+    "clearancePx": 10,
+    "floorPx": 40
   },
   "fantasyMap": {
     "paper": "#f3e7c9",

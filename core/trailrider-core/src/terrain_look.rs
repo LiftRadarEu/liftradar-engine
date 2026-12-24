@@ -36,8 +36,9 @@ pub struct ForestLook {
 }
 
 /// The texture for a grid of `n` × `n` `heights` (row by row, as HeightGrid holds them) over a square
-/// `size_m` metres a side, with trees standing at `trees` (x, z metres from the square's middle).
-pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[[f64; 2]]) -> Vec<u8> {
+/// `size_m` metres a side, with trees standing at `trees` (x, z metres from the square's middle), each making forest of
+/// the ground as far as `reach_m` round it (the realistic map's own reach if none).
+pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[[f64; 2]], reach_m: Option<f64>) -> Vec<u8> {
     assert_eq!(heights.len(), n * n, "an n x n grid");
     let step = size_m / (n - 1) as f64;
     // Height at a place in grid units (column, row), bilinear, each corner clamped to the grid as the
@@ -84,7 +85,10 @@ pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[[f64; 2]]) 
             out[o + 2] = unit_byte(hollow(FAR_STEPS));
         }
     }
-    let forest = forest_density(n, size_m, trees, look().realistic.forest);
+    let forest = {
+        let forest = look().realistic.forest;
+        forest_density(n, size_m, trees, ForestLook { reach_m: reach_m.unwrap_or(forest.reach_m), ..forest })
+    };
     for (k, density) in forest.iter().enumerate() {
         out[k * 4 + 3] = unit_byte(*density);
     }
@@ -159,7 +163,7 @@ pub fn detail_texture() -> Vec<u8> {
 }
 
 /// Smooth value noise at (x, y) in lattice cells, repeating every `period` cells.
-fn value_noise(x: f64, y: f64, period: usize, seed: u32) -> f64 {
+pub(crate) fn value_noise(x: f64, y: f64, period: usize, seed: u32) -> f64 {
     let (ix, iy) = (x.floor(), y.floor());
     let (fx, fy) = (x - ix, y - iy);
     let (ux, uy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
@@ -217,7 +221,7 @@ mod tests {
 
     #[test]
     fn flat_land_is_open_and_level() {
-        let t = terrain_look(&vec![1000.0; N * N], N, 640.0, &[]);
+        let t = terrain_look(&vec![1000.0; N * N], N, 640.0, &[], None);
         assert_eq!(texel(&t, 16, 16), [255, 128, 128, 0]);
     }
 
@@ -225,12 +229,12 @@ mod tests {
     fn a_valley_floor_is_hollow_and_shut_in_and_a_ridge_is_not() {
         // A valley running north-south: the land rises east and west of the middle column.
         let valley: Vec<f32> = (0..N * N).map(|k| ((k % N) as f32 - 16.0).abs() * 15.0).collect();
-        let t = terrain_look(&valley, N, 640.0, &[]);
+        let t = terrain_look(&valley, N, 640.0, &[], None);
         let floor = texel(&t, 16, 16);
         assert!(floor[0] < 200, "the floor sees less sky: {floor:?}");
         assert!(floor[1] > 128 && floor[2] > 128, "the floor is hollow: {floor:?}");
         let ridge: Vec<f32> = valley.iter().map(|h| 300.0 - h).collect();
-        let top = texel(&terrain_look(&ridge, N, 640.0, &[]), 16, 16);
+        let top = texel(&terrain_look(&ridge, N, 640.0, &[], None), 16, 16);
         assert_eq!(top[0], 255, "a ridge sees the whole sky");
         assert!(top[1] < 128 && top[2] < 128, "a ridge is not hollow: {top:?}");
     }
@@ -238,7 +242,7 @@ mod tests {
     #[test]
     fn the_forest_is_densest_at_a_tree_and_gone_past_its_reach() {
         let forest = look().realistic.forest;
-        let t = terrain_look(&vec![0.0; N * N], N, 640.0, &[[0.0, 0.0]]);
+        let t = terrain_look(&vec![0.0; N * N], N, 640.0, &[[0.0, 0.0]], None);
         let at_foot = texel(&t, 16, 16)[3];
         assert!(f64::from(at_foot) > forest.per_tree * 255.0 * 0.9, "{at_foot}");
         let texel_m = 640.0 / N as f64;

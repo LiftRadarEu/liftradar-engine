@@ -2,8 +2,8 @@
 // the look before and after a change, and the golden frames (tools/golden.mjs, shared/golden/).
 //   npm run shot -- "dev/frame.html?a=ski&f=hintertux&map=fantasy&t=12" shots/frame.png --size 1000x700
 // ?a= sport (ski, board, bike, run), ?f= hintertux (else kasprowy-zjazd), ?map= cartoon or fantasy,
-// ?cam= far (the planned shots), mid, close or closest, as the app's camera setting, ?t= seconds
-// into a 30 s replay: the frame of the video at that time. A ski day is recognised as the app does (lifts, pistes), from
+// ?quality= high, medium or low (the realistic map's), ?cam= far (the planned shots), mid, close or closest, as the
+// app's camera setting, ?t= seconds into a 30 s replay: the frame of the video at that time. A ski day is recognised as the app does (lifts, pistes), from
 // liftradar.eu. The title says "shot ready" once it is drawn.
 import type { Activity, MapStyle } from '@animation';
 import { createRecorder } from '@animation';
@@ -30,6 +30,7 @@ const loaded = new Promise<void>((r) => (ready = r));
 const rec = createRecorder(canvas, day, {
   activity,
   map,
+  quality: (q.get('quality') ?? 'medium') as 'high' | 'medium' | 'low',
   pace: { kind: 'fixed', seconds: 30 },
   shot: cameraOf(camera).shot,
   width: 1000,

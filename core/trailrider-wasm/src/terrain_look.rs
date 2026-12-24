@@ -5,11 +5,12 @@ use wasm_bindgen::prelude::*;
 
 /// The realistic map's texture over the terrain square, `n` × `n` RGBA8: openness to the sky, hollows
 /// close by and wider around, forest density. `heights` row by row over a square `size_m` metres a
-/// side; `trees` as `x, z` pairs, metres from its middle.
+/// side; `trees` as `x, z` pairs, metres from its middle, each making forest of the ground
+/// `reach_m` round it (the realistic map's own reach if none).
 #[wasm_bindgen(js_name = terrainLook)]
-pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[f64]) -> Vec<u8> {
+pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[f64], reach_m: Option<f64>) -> Vec<u8> {
     let trees: Vec<[f64; 2]> = trees.as_chunks::<2>().0.to_vec();
-    trailrider_core::terrain_look::terrain_look(heights, n, size_m, &trees)
+    trailrider_core::terrain_look::terrain_look(heights, n, size_m, &trees, reach_m)
 }
 
 /// The realistic map's detail tile, repeating, RGBA8: smooth noise, its slope east and south, white

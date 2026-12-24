@@ -119,16 +119,18 @@ export function invert4(m: ArrayLike<number>) {
 /**
  * The core's texture over the terrain square (core/trailrider-core/src/terrain_look.rs), `n` × `n`
  * RGBA8: r openness to the sky, g and b hollows close by and wider around, a forest density from
- * where `trees` stand (the terrain square `2 * halfM` metres a side, centred on the world origin).
+ * where `trees` stand (the terrain square `2 * halfM` metres a side, centred on the world origin),
+ * each making forest of the ground `reachM` round it (the realistic map's own reach if not given).
  */
 export function terrainLook(
   heights: Float32Array,
   n: number,
   halfM: number,
   trees: readonly { foot: readonly number[]; house?: boolean }[],
+  reachM?: number,
 ) {
   const xz = trees.filter((t) => !t.house).flatMap((t) => [t.foot[0]!, t.foot[2]!]);
-  return core.terrainLook(heights, n, 2 * halfM, Float64Array.from(xz));
+  return core.terrainLook(heights, n, 2 * halfM, Float64Array.from(xz), reachM);
 }
 
 const [DETAIL_SIZE, DETAIL_CELLS, DETAIL_GAIN] = core.detailFrame() as unknown as [number, number, number];

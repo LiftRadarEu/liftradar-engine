@@ -100,3 +100,52 @@ fn pisteMaskAt(uv: vec2f) -> f32 {
   let c = textureSampleLevel(map, linearClamp, uv, 0.0).xyz;
   return smoothstep(0.04, 0.15, 1.0 - min(min(c.x, c.y), c.z));
 }
+
+/// Where to read a texture once for a pair of its texels, along both axes, so that two such readings give a cubic
+/// B-spline's value (`x`: before, `y`: after, `z`: the share of the after) - `f` is how far between texels it is.
+fn splineValue(f: f32) -> vec3f {
+  let g = 1.0 - f;
+  let w0 = g * g * g / 6.0;
+  let w1 = (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let after = 1.0 - w0 - w1;
+  return vec3f(w1 / (w0 + w1) - 1.0, w3 / after + 1.0, after);
+}
+
+/// The same for the spline's slope (`z`: what the after less the before is multiplied by).
+fn splineSlope(f: f32) -> vec3f {
+  let share = 0.5 + f - f * f;
+  return vec3f(f * (2.0 - 1.5 * f) / share - 1.0, 0.5 * f * f / share + 1.0, share);
+}
+
+/// Your tracks read smoothly, where they are drawn with a sharp edge of their own (see grooveAcross).
+fn trackAt(uv: vec2f) -> vec4f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let x = splineValue(f.x);
+  let y = splineValue(f.y);
+  let north = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.x) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.x) * texel, 0.0), x.z);
+  let south = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.y) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.y) * texel, 0.0), x.z);
+  return mix(north, south, y.z);
+}
+
+/// Your tracks' groove across the land: how its depth changes east and south over two track steps, which tilts the
+/// normal. The slope of a smooth surface through the texels: a track is only a few of them wide, and would come out in
+/// steps when it runs at an angle. Read at level 0 (the tracks have no mipmaps), so it may be read in a branch.
+fn grooveAcross(uv: vec2f) -> vec2f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let vx = splineValue(f.x);
+  let vy = splineValue(f.y);
+  let sx = splineSlope(f.x);
+  let sy = splineSlope(f.y);
+  let north = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.x) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.x) * texel, 0.0).x;
+  let south = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.y) * texel, 0.0).x;
+  let west = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.x) * texel, 0.0).x;
+  let east = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.x) * texel, 0.0).x;
+  return vec2f(mix(north, south, vy.z) * sx.z, mix(west, east, vx.z) * sy.z) * 2.4;
+}

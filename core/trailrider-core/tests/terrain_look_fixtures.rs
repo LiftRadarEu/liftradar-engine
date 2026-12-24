@@ -15,7 +15,7 @@ fn works_out_the_land_as_the_web_app_did() {
     let n = spec["n"].as_u64().unwrap() as usize;
     let trees: Vec<[f64; 2]> =
         spec["trees"].as_array().unwrap().as_chunks::<2>().0.iter().map(|[x, z]| [x.as_f64().unwrap(), z.as_f64().unwrap()]).collect();
-    let got = terrain_look(&heights, n, spec["sizeM"].as_f64().unwrap(), &trees);
+    let got = terrain_look(&heights, n, spec["sizeM"].as_f64().unwrap(), &trees, None);
     let want = fs::read(dir.join("look.rgba")).unwrap();
     assert_eq!(got.len(), want.len());
     let worst = got.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap();

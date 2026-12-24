@@ -4,7 +4,8 @@
 use crate::boundary::to_json;
 use trailrider_core::alpine::forest::{self, Kept, Painted};
 use trailrider_core::alpine::pack::{self, normal_levels};
-use trailrider_core::alpine::{Quality, view};
+use trailrider_core::alpine::{Quality, day, view};
+use trailrider_core::look::look;
 use wasm_bindgen::prelude::*;
 
 fn quality(name: &str) -> Result<Quality, JsError> {
@@ -118,6 +119,45 @@ pub struct AlpineSeen {
 
 #[wasm_bindgen]
 impl AlpineLand {
+    /// A ski day's own land (alpine::day): `n` by `n` heights over a square `half_m` each way, for its scene's unit
+    /// `px_m`. Its forest is `growDayForest`'s.
+    #[wasm_bindgen(js_name = ofDay)]
+    pub fn of_day(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, name: &str) -> Result<AlpineLand, JsError> {
+        if n < 2 || heights.len() != n * n {
+            return Err(JsError::new("n by n heights"));
+        }
+        let land = day::land(heights, n, half_m, px_m, quality(name)?);
+        Ok(AlpineLand { view: view::LandView::new(&land), land, forest: None })
+    }
+
+    /// Grows a day's forest, clear of its runs (`points`, 4 floats each), its lifts (`paths`, x, y, z each) and what's
+    /// painted on the snow, a bit a pixel as `growForest`'s.
+    #[wasm_bindgen(js_name = growDayForest)]
+    pub fn grow_day_forest(
+        &mut self,
+        points: &[f32],
+        paths: &[f64],
+        px_m: f64,
+        size: usize,
+        painted: Option<Vec<u8>>,
+    ) -> Result<(), JsError> {
+        let painted = painted.map(|bits| Painted::from_bits(size, bits).ok_or_else(|| JsError::new("a bit a pixel"))).transpose()?;
+        let clearance_m = look().pines.clearance_px * px_m;
+        self.forest = Some(day::forest(&mut self.land, px_m, painted, points, paths.as_chunks::<3>().0, clearance_m));
+        Ok(())
+    }
+
+    /// What it's drawn with, as JSON (alpine::Tier).
+    pub fn tier(&self) -> String {
+        to_json(&self.land.tier)
+    }
+
+    /// How many times larger than planted the trees are drawn.
+    #[wasm_bindgen(getter, js_name = treeScale)]
+    pub fn tree_scale(&self) -> f64 {
+        self.forest.as_ref().map_or(1.0, |f| f.scale)
+    }
+
     #[wasm_bindgen(getter, js_name = halfM)]
     pub fn half_m(&self) -> f64 {
         self.land.half_m

@@ -44,6 +44,14 @@ enum Look {
             static let outline: Double = 1.5
             static let fastKmh: Double = 60.0
         }
+        enum Forest {
+            static let from: Double = 0.3
+            static let to: Double = 0.38
+            static let tint: [Double] = [0.72, 0.85, 0.89]
+            static let hollow: [Double] = [0.8, 0.86, 0.96]
+            static let hollowFrom: Double = 0.85
+            static let hollowTo: Double = 0.5
+        }
         enum Street {
             static let shade: Double = 0.72
             static let lit: Double = 1.06
@@ -147,10 +155,11 @@ enum Look {
         static let sharedEdge: Double = 0.9
     }
     enum Pines {
-        static let count: Double = 800.0
+        static let count: Double = 1500.0
         static let treelineM: Double = 1900.0
         static let sizePx: Double = 12.0
         static let clearancePx: Double = 10.0
+        static let floorPx: Double = 40.0
     }
     enum FantasyMap {
         static let paper: Color = Color(hex: 0xF3E7C9)

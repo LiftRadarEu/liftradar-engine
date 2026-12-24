@@ -57,16 +57,6 @@ fn ridgeInk(n: vec3f, world: vec3f) -> f32 {
   return 1.0 - smoothstep(SHADING_RIDGE_INK_FACING_FROM, SHADING_RIDGE_INK_FACING_TO, facing);
 }
 
-/// Your tracks' groove across the land: how its depth changes east and south, which tilts the normal.
-/// Read at level 0 (the tracks have no mipmaps), so it may be read in a branch.
-fn grooveAcross(uv: vec2f) -> vec2f {
-  let s = land.trackStep;
-  return vec2f(
-    textureSampleLevel(tracks, linearClamp, uv + vec2f(s, 0.0), 0.0).x - textureSampleLevel(tracks, linearClamp, uv - vec2f(s, 0.0), 0.0).x,
-    textureSampleLevel(tracks, linearClamp, uv + vec2f(0.0, s), 0.0).x - textureSampleLevel(tracks, linearClamp, uv - vec2f(0.0, s), 0.0).x,
-  );
-}
-
 fn hash2(p: vec2f) -> f32 {
   return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
 }
@@ -108,6 +98,16 @@ fn inked(rgb: vec3f, world: vec3f, l: f32, strength: f32) -> vec3f {
 
 // ---------- The cartoon map ----------
 
+/// The ground's colour with the `shade` hollows and valley floors stand in, being open to less of the sky (`look`).
+fn hollowed(rgb: vec3f, shade: vec3f, open: f32) -> vec3f {
+  return rgb * mix(vec3f(1.0), shade, 1.0 - smoothstep(SHADING_FOREST_HOLLOW_TO, SHADING_FOREST_HOLLOW_FROM, open));
+}
+
+/// How much of the ground here is a stand of trees' floor, 0 to 1, with an edge as a drawing's.
+fn standAt(density: f32) -> f32 {
+  return smoothstep(SHADING_FOREST_FROM, SHADING_FOREST_TO, density);
+}
+
 @fragment
 fn toonFragment(in: LandOut) -> @location(0) vec4f {
   let n = normalize(in.normal);
@@ -123,7 +123,9 @@ fn toonFragment(in: LandOut) -> @location(0) vec4f {
   let l = bands(max(dot(n, land.sunDir), 0.0) * sunlight);
   // The pistes tint the snow, light and shade and all (pistes.ts; white where there are none).
   let piste = textureSample(map, linearClamp, uv).xyz;
-  let snow = mix(SHADING_SNOW_SHADE, vec3f(1.0, 1.0, 1.0) * land.sunColor, l) * piste;
+  let lk = textureSample(look, linearClamp, uv);
+  let ground = mix(SHADING_SNOW_SHADE, vec3f(1.0, 1.0, 1.0) * land.sunColor, l) * piste;
+  let snow = hollowed(ground * mix(vec3f(1.0), SHADING_FOREST_TINT, standAt(lk.w)), SHADING_FOREST_HOLLOW, lk.x);
   let rock = mix(SHADING_ROCK_SHADE, SHADING_ROCK_LIT * land.sunColor, l);
   let bare = smoothstep(SHADING_ROCK_STEEP_FROM, SHADING_ROCK_STEEP_TO, n.y);
   // Its floor packed snow, a little greyer the faster you went, and the wall in shade a soft
@@ -135,7 +137,7 @@ fn toonFragment(in: LandOut) -> @location(0) vec4f {
   );
   let shaded = mix(floorColor, floorColor * SHADING_GROOVE_WALL_SHADE, clamp(-wall * SHADING_GROOVE_WALL_STRENGTH, 0.0, 1.0));
   let rgb = mix(mix(shaded, rock, bare), SHADING_RIDGE_INK_COLOR, ridgeInk(n, world) * SHADING_RIDGE_INK_STRENGTH);
-  return vec4f(fogged(rgb, world, SKY), 1.0);
+  return vec4f(hazed(fogged(rgb, world, SKY), uv, SKY), 1.0);
 }
 
 // The street map, with just enough light and shade on it to feel the land.
@@ -173,7 +175,7 @@ fn fantasySnowFragment(in: LandOut) -> @location(0) vec4f {
   let world = in.world;
   let uv = terrainUv(world);
   let sunlight = textureSample(light, linearClamp, uv).x;
-  let track = textureSample(tracks, linearClamp, uv);
+  let track = trackAt(uv);
   let l = bands(max(dot(n, land.sunDir), 0.0) * sunlight);
   let paper = parchment(world);
   let below = 1.0 - smoothstep(PINES_TREELINE_M - 700.0, PINES_TREELINE_M - 100.0, world.y);
@@ -181,7 +183,12 @@ fn fantasySnowFragment(in: LandOut) -> @location(0) vec4f {
   let bare = smoothstep(SHADING_ROCK_STEEP_FROM, SHADING_ROCK_STEEP_TO, n.y);
   // The pistes as a wash of colour on the page, paler than on the cartoon map.
   let piste = textureSample(map, linearClamp, uv).xyz;
-  let washed = ground * mix(vec3f(1.0, 1.0, 1.0), piste, 0.6);
+  // Its woods in olive, ringed with ink as an engraver draws them.
+  let lk = textureSample(look, linearClamp, uv);
+  let stand = standAt(lk.w);
+  let ring = (1.0 - abs(stand * 2.0 - 1.0)) * (1.0 - bare) * 0.4;
+  let wooded = mix(mix(ground, FANTASY_MAP_FOREST * paper, stand * 0.75), FANTASY_MAP_INK, ring);
+  let washed = hollowed(wooded, mix(vec3f(1.0), PAPER_SHADE, 0.5), lk.x) * mix(vec3f(1.0, 1.0, 1.0), piste, 0.6);
   let drawn = inked(mix(washed, FANTASY_MAP_ROCK, bare * 0.85), world, l, 1.0);
   // Your tracks drawn on the page in ink and filled in the map's red, deeper the faster you went.
   let outlined = mix(drawn, FANTASY_MAP_INK, smoothstep(0.35, 0.55, track.y) * 0.9);
@@ -319,7 +326,7 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
   // The groove of your tracks bends the ground's normal too, where a track's outline reaches.
   var across = vec2f(0.0);
   if (track.y > 0.0) {
-    across = grooveAcross(uv);
+    across = grooveAcross(uv) * smoothstep(0.0, 0.5, track.y);
   }
   let nn = normalize(n + vec3f(slope.x, 0.0, slope.y) * bump + vec3f(across.x, 0.0, across.y) * SHADING_GROOVE_STEEP);
 

@@ -63,7 +63,11 @@ Wynik `L` to 0 w pełnym cieniu, 1 w pełnym świetle, z trzema wąskimi przejś
 ### 2.3 Śnieg i skały (dzień narciarski, mapa kreskówkowa)
 
 - `piste` to kolor obrazka tras w tym punkcie (biały tam, gdzie tras nie ma, sekcja 6).
-- `snow = mix(S.snowShade, (1, 1, 1)·sunColor, L) · piste`
+- `snow = mix(S.snowShade, (1, 1, 1)·sunColor, L) · piste · runo · zagłębienie`
+- `runo = mix(1, S.forest.tint, smoothstep(S.forest.from, S.forest.to, las))`, a
+  `zagłębienie = mix(1, S.forest.hollow, 1 − smoothstep(S.forest.hollowTo, S.forest.hollowFrom, niebo))`. `las` (kanał a) i
+  `niebo` (kanał r) są z tekstury rdzenia nad terenem (`terrain_look.rs`): każde drzewo robi las z ziemi w promieniu
+  `pines.floorPx`. Drzewostany są te same w każdym stylu (`woods.rs`).
 - `rock = mix(S.rock.shade, S.rock.lit·sunColor, L)`
 - `bare = smoothstep(S.rock.steepFrom, S.rock.steepTo, n.y)`: skała tam, gdzie zbocze jest za strome
   na śnieg.
@@ -74,15 +78,15 @@ Tekstura śladów `2048 × 2048` nad kwadratem terenu: `r` to rowek, `g` jego ob
 razy prędkość. Każdy kawałek przejazdu to prostokąt wokół odcinka, poszerzony o
 `halfM · S.groove.outline`, a dla odległości `dist` od odcinka:
 
-- `r = smoothstep(halfM, 0.7·halfM, dist)`
-- `g = smoothstep(halfM·outline, halfM·(outline − 0.25), dist)`
+- `r = smoothstep(halfM, halfM − miękko, dist)`, `miękko = max(0.3·halfM, min(teksel, 0.8·halfM))`
+- `g = smoothstep(halfM·outline, halfM·outline − max(0.25·halfM, 0.6·miękko), dist)`
 - `a = g · clamp(km/h / S.groove.fastKmh, 0, 1)`
 
 `halfM = toon.trackHalfPx · cartoonUnit · sqrt(odległość kamery / D)`, gdzie `cartoonUnit` to metry na
 piksel szerokiego widoku (rdzeń). Na jeździe rowków nie ma.
 
-W shaderze terenu rowek przechyla normalną. Gradient `r` liczony jest różnicą próbek w odstępie
-`1.5 / 2048` w uv:
+W shaderze terenu rowek przechyla normalną. Gradient `r` to nachylenie kubicznego B-splajnu
+przez teksele śladów (`grooveAcross` w `land.wgsl`), żeby wąski ślad nie wychodził w ząbki:
 
 - `pressed = normalize(n + (∂r/∂u, 0, ∂r/∂v) · S.groove.steep)`
 - `wall = (pressed · sunDir − n · sunDir) · mix(S.groove.wallInShadow, 1, cień)`
@@ -94,11 +98,11 @@ W shaderze terenu rowek przechyla normalną. Gradient `r` liczony jest różnic�
 `facing = n · normalize(eye − world)` i `ink = 1 − smoothstep(S.ridgeInk.facingFrom, S.ridgeInk.facingTo, facing)`.
 
 Kolor śniegu: `mix(mix(shaded, rock, bare), S.ridgeInk.color, ink · S.ridgeInk.strength)`, a na
-końcu mgła (sekcja 1). Śnieg na mapie kreskówkowej nie ma poświaty krawędzi.
+końcu mgła (sekcja 1). Potem poświata krawędzi (sekcja 3).
 
 ## 3. Poświata krawędzi
 
-Na mapie ulic i na mapie fantasy ziemia rozpływa się w niebie przy brzegu kwadratu terenu, po mgle:
+Na każdej mapie ziemia rozpływa się w niebie przy brzegu kwadratu terenu, po mgle:
 
 `edge = max(|u − 0.5|, |v − 0.5|)`, a kolor to `mix(rgb, sky, smoothstep(0.5 − S.edgeHaze, 0.49, edge))`.
 
@@ -228,7 +232,7 @@ Ta sama scena narysowana jak mapa w starej książce. Kolory są w `F`, a liczby
   `1 − smoothstep(0.12, 0.3, fwidth(v))`.
 - **Śnieg:** papier, oliwkowy `F.lowland` (60%) poniżej granicy lasu (`pines.treelineM`, przejście
   od −700 do −100 m), trasy jako blada plama (60% koloru trasy), skała `F.rock` (85%) tam, gdzie
-  `bare`. Ślad: obrys `F.ink`, a w środku `F.trail[2]`, mocniej przy większej prędkości. Tusz na
+  `bare`. Las: runo w `F.forest` obwiedzione tuszem, zagłębienia ciemniejsze (jak w 2.3). Ślad: obrys `F.ink`, a w środku `F.trail[2]`, mocniej przy większej prędkości. Tusz na
   graniach: `F.ink` · 0.85.
 - **Ulice:** mapa w sepii (jasność → od `F.rock` do papieru), lasy w `F.forest`, woda od `F.water`
   do `F.waterDeep` z liniami przy brzegu.

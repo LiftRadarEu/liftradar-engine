@@ -67,8 +67,11 @@ fn grooveVertex(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u3
 fn grooveFragment(in: GrooveOut) -> @location(0) vec4f {
   let halfM = groove.halfM;
   let dist = length(vec2f(in.local.x - clamp(in.local.x, 0.0, in.length), in.local.y));
-  let g = smoothstep(halfM, halfM * 0.7, dist);
-  let outline = smoothstep(halfM * SHADING_GROOVE_OUTLINE, halfM * (SHADING_GROOVE_OUTLINE - 0.25), dist);
+  // Its edges a texel and a half wide at least: over a wide day a track is only a few across, and would come out in steps.
+  let texel = fwidth(in.local.x) + fwidth(in.local.y);
+  let soft = max(halfM * 0.3, min(texel, halfM * 0.8));
+  let g = smoothstep(halfM, halfM - soft, dist);
+  let outline = smoothstep(halfM * SHADING_GROOVE_OUTLINE, halfM * SHADING_GROOVE_OUTLINE - max(halfM * 0.25, soft * 0.6), dist);
   // The speed over the outline's whole width, so the groove inside reads it whole.
   return vec4f(g, outline, 0.0, outline * in.speed);
 }

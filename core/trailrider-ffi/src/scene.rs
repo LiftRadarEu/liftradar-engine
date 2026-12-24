@@ -21,6 +21,7 @@ pub use route::{
 };
 use trailrider_core::alpine::forest::Painted;
 use trailrider_core::alpine::pack::AlpineLand;
+use trailrider_core::alpine::{Quality, day};
 use trailrider_core::camera::{FOLLOW_PITCH, FOVY, Rig, View, WIDE_PITCH, best_resort_view, fit_distance, view_projection};
 use trailrider_core::heights::{HeightGrid, raise_flat_land};
 use trailrider_core::huts;
@@ -681,10 +682,14 @@ impl Scene {
         let pistes_half = plan.half_m / plan.ground_scale;
         let piste_px = look::number(&["pistes", "mapPx"]);
         let street = street.filter(|_| ride.is_some());
+        let realistic = world == World::Realistic;
         let props: Vec<Prop> = if ride.is_some() {
             street.as_ref().map_or_else(Vec::new, |map| {
                 scatter_props(&grid, motion.points(), &map.props, map.size as usize, plan.ground_scale, px_m, motion.view_yaw)
             })
+        } else if realistic {
+            // The realistic map's trees are the alpine map's.
+            Vec::new()
         } else {
             let test = meta
                 .pistes
@@ -718,10 +723,11 @@ impl Scene {
             };
             put(mesh, true, instance(prop.foot, turn_of(prop.foot), 0.0, 0.0, prop.size / PROP_SIZE));
         }
-        // The realistic map's texture over the land, from its heights and where its trees stand.
-        let terrain_look = (world == World::Realistic).then(|| {
-            let trees: Vec<[f64; 2]> = props.iter().filter(|p| !p.is_house()).map(|p| [p.foot[0], p.foot[2]]).collect();
-            terrain_look(&grid.heights, n, 2.0 * plan.half_m, &trees)
+        // A ski day's shade over the land, and its forest's floor, from its heights and where its trees stand (the alpine
+        // map paints the forest itself).
+        let terrain_look = ride.is_none().then(|| {
+            let trees: Vec<[f64; 2]> = props.iter().map(|p| [p.foot[0], p.foot[2]]).collect();
+            terrain_look(&grid.heights, n, 2.0 * plan.half_m, &trees, Some(trailrider_core::look::look().pines.floor_px * px_m))
         });
         let layers = layers
             .into_iter()
@@ -737,6 +743,15 @@ impl Scene {
             .as_ref()
             .filter(|p| !p.is_empty() && ride.is_none())
             .map(|pistes| piste_map(pistes, plan.centre, pistes_half, plan.ground_scale, piste_px));
+
+        // The realistic map's land and forest are the alpine map's.
+        let alpine = (realistic && ride.is_none()).then(|| {
+            let mut land = day::land(grid.heights.clone(), n, plan.half_m, px_m, Quality::Medium);
+            let painted = pistes.as_ref().map(|map| painted_with(&map.shapes, piste_px as usize));
+            let clearance_m = trailrider_core::look::look().pines.clearance_px * px_m;
+            let forest = day::forest(&mut land, px_m, painted, motion.points(), &lifts.paths(), clearance_m);
+            Arc::new(AlpineMap::of_day(land, forest))
+        });
 
         let figure_name = figure_for(activity, ride, world);
         let figure = models::figure(figure_name).expect("every sport has a figure");
@@ -758,7 +773,7 @@ impl Scene {
             world,
             terrain,
             terrain_look,
-            alpine: None,
+            alpine,
             pistes,
             street: street.map(|map| StreetPicture { size: map.size, rgba: map.rgba }),
             layers,
@@ -1214,6 +1229,20 @@ fn inside(ring: &[[f64; 3]]) -> Option<[f64; 2]> {
 const ROAD_FILL: u32 = 0xFF73_6F69;
 const ROAD_EDGE: u32 = 0xFF4E_4B47;
 
+/// What's painted on the snow (`piste_map`'s shapes, `size` pixels a side), to keep the alpine map's forest off it.
+fn painted_with<'a>(shapes: impl IntoIterator<Item = &'a PisteShape>, size: usize) -> Painted {
+    let mut painted = Painted::new(size);
+    for shape in shapes {
+        let mut points: Vec<[f64; 2]> = shape.points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
+        if shape.area {
+            painted.area(&points);
+            points.extend(points.first().copied());
+        }
+        painted.line(&points, f64::from(shape.edge_width));
+    }
+    painted
+}
+
 fn piste_map(pistes: &[Piste], centre: [f64; 2], half: f64, ground_scale: f64, size: f64) -> PisteMap {
     let px = size / (2.0 * half);
     let [cx, cy] = centre;
@@ -1296,9 +1325,9 @@ impl Scene {
         self.terrain.clone()
     }
 
-    /// The realistic map's texture over the land, `n` × `n` RGBA8 for the terrain's `n` (texel i, j
-    /// over the land's ((i + 0.5) / n, (j + 0.5) / n)): openness to the sky, hollows close by and
-    /// wider around, forest density (core/trailrider-core/src/terrain_look.rs). None in other worlds.
+    /// What a ski day's land is shaded with, and a realistic resort's: a texture over it, `n` × `n` RGBA8 for the
+    /// terrain's `n` (texel i, j over the land's ((i + 0.5) / n, (j + 0.5) / n)): openness to the sky, hollows close by
+    /// and wider around, forest density (core/trailrider-core/src/terrain_look.rs). None otherwise.
     pub fn terrain_look(&self) -> Option<Vec<u8>> {
         self.terrain_look.clone()
     }
@@ -1313,7 +1342,7 @@ impl Scene {
     }
 
     /// The resort's real land and forest, when its terrain pack was provided: drawn in place of `terrain`'s own grid
-    /// (whose heights are the same) and with no pines among the `layers`. None otherwise.
+    /// (whose heights are the same) and with no pines among the `layers`; a realistic ski day's own. None otherwise.
     pub fn alpine(&self) -> Option<Arc<AlpineMap>> {
         self.alpine.clone()
     }
@@ -2049,7 +2078,7 @@ impl Scene {
         }
         let terrain_look = (world == World::Realistic).then(|| {
             let trees: Vec<[f64; 2]> = pines.iter().map(|p| [p.foot[0], p.foot[2]]).collect();
-            terrain_look(&grid.heights, n, 2.0 * half_m, &trees)
+            terrain_look(&grid.heights, n, 2.0 * half_m, &trees, None)
         });
         let layers = layers
             .into_iter()
@@ -2070,15 +2099,7 @@ impl Scene {
         });
         // The real forest, off whatever is painted on the snow, the lifts' ways and the houses.
         let alpine = alpine.map(|land| {
-            let mut painted = Painted::new(piste_px as usize);
-            for shape in pistes.iter().flat_map(|map| &map.shapes) {
-                let mut points: Vec<[f64; 2]> = shape.points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
-                if shape.area {
-                    painted.area(&points);
-                    points.extend(points.first().copied());
-                }
-                painted.line(&points, f64::from(shape.edge_width));
-            }
+            let painted = painted_with(pistes.iter().flat_map(|map| &map.shapes), piste_px as usize);
             Arc::new(AlpineMap::new(land, paths.iter().map(|p| [p[0], p[2]]), Some(painted)))
         });
         let place_labels: Vec<MapLabel> = labels
