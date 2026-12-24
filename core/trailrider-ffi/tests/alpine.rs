@@ -131,6 +131,22 @@ fn no_tree_stands_on_a_piste() {
 }
 
 #[test]
+fn a_newer_pack_is_read_beside_the_one_given() {
+    let loader = loader();
+    for (file, data) in loader.terrain_files(meta(), AlpineQuality::Low).into_iter().zip(files()) {
+        assert!(loader.provide_terrain(file.name, data));
+    }
+    let beside = loader.afresh();
+    assert_eq!(beside.terrain_meta_url(), loader.terrain_meta_url());
+    assert!(beside.terrain_credits().is_empty(), "nothing given yet");
+    let newer = beside.terrain_files(meta().replace("1a2b", "5e6f"), AlpineQuality::Low);
+    assert!(beside.provide_terrain(newer[0].name.clone(), files()[0].clone()));
+    assert!(!loader.provide_terrain(newer[0].name.clone(), files()[0].clone()), "not this pack's");
+    prepare(&loader);
+    assert!(loader.height_tiles().unwrap().is_empty(), "the pack given, whole");
+}
+
+#[test]
 fn a_pack_not_all_there_is_as_none() {
     let half = loader();
     let wanted = half.terrain_files(meta(), AlpineQuality::Low);
