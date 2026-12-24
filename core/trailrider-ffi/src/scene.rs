@@ -2,12 +2,13 @@
 //! stand, the runs), and each frame's camera, sun, chairs and figures. Put together as
 //! web/src/animation/player.ts does; the drawing itself is the phone's.
 
-use crate::kits::{figure_for, lift_look, prop_kit, roof_of};
+use crate::alpine::AlpineMap;
+use crate::kits::{ALPINE_HOUSES, figure_for, lift_look, prop_kit, roof_of};
 use crate::look;
 use crate::whereabouts::{Hold, Whereabout, Whereabouts};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 mod ground_names;
 mod pick_line;
@@ -18,8 +19,11 @@ pub use pick_line::LatLon;
 pub use route::{
     LegKind, RouteAnswer, RouteEndOnScreen, RouteFrom, RouteHardest, RouteKind, RouteLeg, RouteLift, RouteOptions, RouteProblem, RouteWay,
 };
+use trailrider_core::alpine::forest::Painted;
+use trailrider_core::alpine::pack::AlpineLand;
 use trailrider_core::camera::{FOLLOW_PITCH, FOVY, Rig, View, WIDE_PITCH, best_resort_view, fit_distance, view_projection};
 use trailrider_core::heights::{HeightGrid, raise_flat_land};
+use trailrider_core::huts;
 use trailrider_core::lift_scene::{LiftStyle, Lifts, STATION_UNKNOWN, Station};
 use trailrider_core::look::{cartoon_unit, model_palette, rgb};
 use trailrider_core::models::{self, FigurePose, PROP_SIZE};
@@ -29,7 +33,7 @@ use trailrider_core::props::{PisteTest, Prop, scatter_pines, scatter_props};
 use trailrider_core::ski::{LiftFacts, LiftInfo, LiftKind, Piste, PisteColour, PisteInfo, ResortView, piste_run};
 use trailrider_core::sun::{sun_light, sun_position};
 use trailrider_core::terrain_look::terrain_look;
-use trailrider_core::towns::{self, PlaceClass, PlaceLabel, Road, Villages};
+use trailrider_core::towns::{self, EateryAt, EateryKind, PlaceClass, PlaceLabel, Road, Villages};
 use trailrider_core::{Activity, Day, DayKind, DayMeta};
 
 /// Which world the day is drawn in.
@@ -245,16 +249,22 @@ pub enum LabelKind {
     /// `provide_details`), at every such station whatever the zoom, under the names, never moved or left
     /// out for them: the names move off them instead.
     Station,
+    /// A hut or restaurant along the pistes, of the kind `food` says: the phone draws its mark there, and its name
+    /// beside it, or the mark alone where the name is empty.
+    Food,
 }
 
 /// Which names are written over a resort's land: the places', the lifts', the pistes'. Each that's on
 /// shows by the zoom, as a map's names do: the places' from afar, every lift's closer (12 m a pixel),
-/// every piste's closer still (5 m a pixel).
+/// every piste's closer still (5 m a pixel). `food`: the marks of the huts and restaurants along the pistes (closer
+/// than 14 m a pixel, their names than 6), off unless asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct LabelLayers {
     pub places: bool,
     pub lifts: bool,
     pub pistes: bool,
+    #[uniffi(default = false)]
+    pub food: bool,
 }
 
 /// The local hours (in quarters, 11.5 is half past eleven) between which the sun is over the horizon at
@@ -282,6 +292,8 @@ pub struct ScreenLabel {
     pub colour: Option<String>,
     /// A station's: its lift runs (true) or doesn't (false).
     pub open: Option<bool>,
+    /// A place to eat's kind: hut, restaurant, cafe, bar or snack.
+    pub food: Option<String>,
 }
 
 struct Live {
@@ -424,6 +436,8 @@ struct ResortFrame {
     tree_m: f64,
     /// The land's half width, local units, for the picked piste's mask over it.
     half: f64,
+    /// On its terrain pack: the camera keeps to its land.
+    alpine: bool,
     /// What a tap can pick, in the scene: each lift's line a little over the ground, each piste's line or
     /// outer ring on it, with what the map says of them.
     lift_lines: Vec<Vec<[f64; 3]>>,
@@ -536,6 +550,8 @@ struct MapLabel {
     colour: Option<PisteColour>,
     /// A station's: its lift runs or doesn't.
     open: Option<bool>,
+    /// What kind of place to eat.
+    food: Option<EateryKind>,
     /// A piste's: which of ResortFrame's piste_lines it's on; a lift's, which of its lift_lines: for its name
     /// written on the snow along it.
     line: Option<usize>,
@@ -585,6 +601,8 @@ pub struct Scene {
     world: World,
     terrain: Terrain,
     terrain_look: Option<Vec<u8>>,
+    /// A resort's on its terrain pack.
+    alpine: Option<Arc<AlpineMap>>,
     pistes: Option<PisteMap>,
     street: Option<StreetPicture>,
     layers: Vec<MeshLayer>,
@@ -740,6 +758,7 @@ impl Scene {
             world,
             terrain,
             terrain_look,
+            alpine: None,
             pistes,
             street: street.map(|map| StreetPicture { size: map.size, rgba: map.rgba }),
             layers,
@@ -896,6 +915,7 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
     let metres_per_px = view.distance * 2.0 * (FOVY / 2.0).tan() / h;
     let on = |kind: LabelKind| match kind {
         LabelKind::Place => layers.places,
+        LabelKind::Food => layers.food && metres_per_px < FOOD_MARKS_ZOOM,
         LabelKind::Lift => layers.lifts && metres_per_px < LABEL_ZOOM_LIFTS,
         LabelKind::Piste => layers.pistes && metres_per_px < LABEL_ZOOM_PISTES,
         LabelKind::Station => metres_per_px >= STATION_MARKS_ZOOM,
@@ -911,7 +931,7 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
         }
         let rise = match label.kind {
             LabelKind::Place => 30.0,
-            LabelKind::Lift => 12.0,
+            LabelKind::Lift | LabelKind::Food => 12.0,
             LabelKind::Piste => 8.0,
             LabelKind::Station => STATION_RISE_M,
         };
@@ -941,7 +961,13 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
         }
     }
     // The stations' marks first, so they're drawn under the names.
-    let order = |kind: LabelKind| if kind == LabelKind::Station { 0 } else { kind as u8 + 1 };
+    let order = |kind: LabelKind| match kind {
+        LabelKind::Station => 0,
+        LabelKind::Place => 1,
+        LabelKind::Food => 2,
+        LabelKind::Lift => 3,
+        LabelKind::Piste => 4,
+    };
     seen.sort_by(|a, b| order(a.1.kind).cmp(&order(b.1.kind)).then(b.1.rank.total_cmp(&a.1.rank)).then(a.0.total_cmp(&b.0)));
     let mut boxes: Vec<[f64; 4]> = Vec::new();
     let mut out: Vec<ScreenLabel> = Vec::new();
@@ -958,6 +984,7 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
                 lift_type: None,
                 colour: None,
                 open: label.open,
+                food: None,
             });
             // The names move off it, as off one another.
             boxes.push([where_x - STATION_HALF_PX, at - STATION_HALF_PX, where_x + STATION_HALF_PX, at + STATION_HALF_PX]);
@@ -974,8 +1001,36 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
             + match kind {
                 LabelKind::Lift => 9.0,
                 LabelKind::Piste => 6.0,
-                LabelKind::Place | LabelKind::Station => 0.0,
+                LabelKind::Place | LabelKind::Station | LabelKind::Food => 0.0,
             };
+        if *kind == LabelKind::Food {
+            let taken = |half: f64| {
+                boxes.iter().any(|o| where_x - half < o[2] && o[0] < where_x + half && at - FOOD_HALF_PX < o[3] && o[1] < at + FOOD_HALF_PX)
+            };
+            // Its name where there's room for one, else its mark alone.
+            let wide = half_w + 9.0;
+            let named = metres_per_px < FOOD_NAMES_ZOOM && !taken(wide) && where_x >= wide + 4.0 && where_x <= w - wide - 4.0;
+            let half = if named { wide } else { FOOD_HALF_PX };
+            if taken(half) {
+                continue;
+            }
+            boxes.push([where_x - half, at - FOOD_HALF_PX, where_x + half, at + FOOD_HALF_PX]);
+            out.push(ScreenLabel {
+                kind: *kind,
+                name: if named { name.clone() } else { String::new() },
+                x: where_x as f32,
+                y: at as f32,
+                major: false,
+                lift_type: None,
+                colour: None,
+                open: None,
+                food: label.food.map(|f| f.name().to_owned()),
+            });
+            if out.len() - marks >= MOST_LABELS {
+                break;
+            }
+            continue;
+        }
         // Kept whole on the picture: one near its edge moved in.
         let x = where_x.max(half_w + 4.0).min(w - half_w - 4.0);
         let nudges: &[f64] = if *kind == LabelKind::Place { &[0.0] } else { &LABEL_NUDGE };
@@ -994,6 +1049,7 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
             lift_type: label.lift_type.clone(),
             colour: label.colour.map(|c| c.as_str().to_owned()),
             open: None,
+            food: None,
         });
         if out.len() - marks >= MOST_LABELS {
             break;
@@ -1003,11 +1059,16 @@ fn screen_labels(r: &ResortFrame, view: &View, layers: LabelLayers, w: f64, h: f
 }
 
 /// The places' names only: what's written till `set_labels` says otherwise (as the web's viewer).
-const PLACES_ONLY: LabelLayers = LabelLayers { places: true, lifts: false, pistes: false };
+const PLACES_ONLY: LabelLayers = LabelLayers { places: true, lifts: false, pistes: false, food: false };
 /// The zoom (metres a density-independent pixel, at the camera's target) closer than which every lift's
 /// name, and every piste's, is written (the web's LABEL_ZOOM).
 const LABEL_ZOOM_LIFTS: f64 = 12.0;
 const LABEL_ZOOM_PISTES: f64 = 5.0;
+/// The zoom (metres a pixel) closer than which the huts and restaurants have their mark, and closer still their name.
+const FOOD_MARKS_ZOOM: f64 = 14.0;
+const FOOD_NAMES_ZOOM: f64 = 6.0;
+/// Half the room a place to eat's mark takes.
+const FOOD_HALF_PX: f64 = 10.0;
 /// The zoom closer than which the stations' marks are left out: their roofs show their lift's status
 /// (the web's STATION_MARKS_ZOOM).
 const STATION_MARKS_ZOOM: f64 = 3.0;
@@ -1249,6 +1310,12 @@ impl Scene {
     /// A ride's street map, if it was provided; none on a ski day.
     pub fn street_map(&self) -> Option<StreetPicture> {
         self.street.clone()
+    }
+
+    /// The resort's real land and forest, when its terrain pack was provided: drawn in place of `terrain`'s own grid
+    /// (whose heights are the same) and with no pines among the `layers`. None otherwise.
+    pub fn alpine(&self) -> Option<Arc<AlpineMap>> {
+        self.alpine.clone()
     }
 
     /// The meshes that stand still: pylons, stations, trees and houses.
@@ -1873,6 +1940,21 @@ impl Scene {
     }
 }
 
+/// What's round a resort, from its towns' tiles (trailrider_core::towns): the villages, the roads, the places' names
+/// and the places to eat.
+pub(crate) struct Around<'a> {
+    pub villages: &'a Villages,
+    pub roads: &'a [Road],
+    pub labels: &'a [PlaceLabel],
+    pub eateries: Vec<EateryAt>,
+}
+
+/// Not where a cut-out piece has melted into the sky: houses would hang in the air. Of the way to its edge.
+const HOUSES_TO: f64 = 0.9;
+/// On the alpine map what's looked at stays this much of the way to the edge, and the camera this far over the ground.
+const LOOK_TO: f64 = 0.96;
+const EYE_UP_M: f64 = 25.0;
+
 impl Scene {
     /// A resort on its own (ResortLoader), from what the core made of it on its tiles and its land:
     /// every lift standing, its chairs going round, the pines clear of the pistes and the lifts, the
@@ -1881,14 +1963,14 @@ impl Scene {
     /// clock `utc_offset_s` from UTC.
     /// With its `villages` (trailrider_core::towns) painted on the snow and their houses standing, the
     /// pines clear of them; the `roads` that matter painted over them (valley_roads), and the places'
-    /// names (`labels`) written over the land each frame.
-    #[allow(clippy::too_many_arguments)]
+    /// names (`labels`) written over the land each frame, the huts and restaurants along the pistes among them.
+    /// On its terrain pack (`alpine`, whose heights `grid` has), its forest is the real one, in place of the pines, the
+    /// houses are the realistic ones, and each hut up the mountain has its own.
     pub(crate) fn build_resort(
         view: &ResortView,
         grid: HeightGrid,
-        villages: &Villages,
-        roads: &[Road],
-        labels: &[PlaceLabel],
+        alpine: Option<AlpineLand>,
+        Around { villages, roads, labels, eateries }: Around<'_>,
         world: World,
         date: &str,
         utc_offset_s: i32,
@@ -1900,21 +1982,35 @@ impl Scene {
         let half = half_m / ground_scale;
         let n = grid.n;
         let terrain = Terrain { n: n as u32, spacing: ((2.0 * half_m) / (n as f64 - 1.0)) as f32, heights: bytes(&grid.heights) };
+        // The alpine map is lit as in nature: there is no other of it.
+        let world = if alpine.is_some() { World::Realistic } else { world };
         let style = LiftStyle { follow_ground: true, pylon_m: Some(r.pylon_m), idle_rate: Some(r.idle_rate), variants: true };
         let lift_m = r.lift_m;
         let lifts = Lifts::build_styled(&meta, &[], &[], centre, ground_scale, grid.clone(), 0.0, lift_m, 1, style);
-        let piste_px = look::number(&["pistes", "mapPx"]);
+        let piste_px = alpine.as_ref().map_or_else(|| look::number(&["pistes", "mapPx"]), |a| f64::from(a.tier.piste_px));
         // On the snow, the pistes but their tunnels' stretches (lifts::open_pistes): the trees grow over those.
         let painted = lifts.open_pistes.as_ref().unwrap_or(&view.pistes);
         let test = (!painted.is_empty()).then(|| PisteTest::new(painted, centre, ground_scale, (2.0 * half_m) / piste_px));
         let [cx, cy] = centre;
-        let houses = &villages.houses;
+        let stations: Vec<[f64; 2]> = lifts.stations.iter().map(|s| [s.at[0], s.at[2]]).collect();
+        let on_ground = |line: &Vec<[f64; 2]>| line.iter().map(|[x, y]| [(x - cx) * ground_scale, (y - cy) * ground_scale]).collect();
+        let lines: Vec<Vec<[f64; 2]>> =
+            view.pistes.iter().flat_map(|p| p.line.iter().chain(p.areas.iter().flatten())).map(on_ground).collect();
+        let eateries = huts::along_pistes(eateries, &lines, &stations);
+        let ground_at = |[x, z]: [f64; 2]| grid.at(cx + x / ground_scale, cy + z / ground_scale);
+        let ends = if alpine.is_some() { half_m * HOUSES_TO } else { f64::INFINITY };
+        let stands = |x: f64, z: f64| x.abs().max(z.abs()) < ends;
+        let houses: Vec<_> = villages.houses.iter().filter(|h| stands(h.x, h.z)).collect();
         // A house's foot on the land: its ground metres from the middle, in local units for the grid.
         let house_feet: Vec<[f64; 3]> =
             houses.iter().map(|h| [h.x, grid.at(cx + h.x / ground_scale, cy + h.z / ground_scale), h.z]).collect();
         let mut paths = lifts.paths();
         paths.extend(&house_feet);
-        let pines = scatter_pines(&grid, &[], &paths, ground_scale, r.tree_m, 0.0, test.as_ref());
+        // Up the mountain a hut has a house of its own, on the alpine map.
+        let hut_houses: Vec<&EateryAt> = eateries.iter().filter(|e| alpine.is_some() && !e.in_village && stands(e.x, e.z)).collect();
+        paths.extend(hut_houses.iter().map(|e| [e.x, ground_at([e.x, e.z]), e.z]));
+        let pines =
+            if alpine.is_some() { Vec::new() } else { scatter_pines(&grid, &[], &paths, ground_scale, r.tree_m, 0.0, test.as_ref()) };
 
         let mut layers: BTreeMap<(&'static str, bool), Vec<f32>> = BTreeMap::new();
         let mut put = |mesh: &'static str, prop: bool, inst: [f32; 8]| layers.entry((mesh, prop)).or_default().extend(inst);
@@ -1943,8 +2039,13 @@ impl Scene {
         for pine in &pines {
             put(kit.snowy_tree, true, instance(pine.foot, turn_of(pine.foot), 0.0, 0.0, pine.size / PROP_SIZE));
         }
+        let models = if alpine.is_some() { ALPINE_HOUSES } else { kit.houses };
         for (house, &foot) in houses.iter().zip(&house_feet) {
-            put(kit.houses[roof_of(house.shade())], true, instance(foot, house.yaw, 0.0, 0.0, house.size()));
+            put(models[roof_of(house.shade())], true, instance(foot, house.yaw, 0.0, 0.0, house.size()));
+        }
+        for hut in hut_houses {
+            let foot = [hut.x, ground_at([hut.x, hut.z]), hut.z];
+            put(models[roof_of(0.5)], true, instance(foot, huts::hut_yaw(hut.x, hut.z, ground_at), 0.0, 0.0, huts::HUT_SIZE));
         }
         let terrain_look = (world == World::Realistic).then(|| {
             let trees: Vec<[f64; 2]> = pines.iter().map(|p| [p.foot[0], p.foot[2]]).collect();
@@ -1958,9 +2059,7 @@ impl Scene {
                 instances: bytes(&instances),
             })
             .collect();
-        let ground_at = |[x, z]: [f64; 2]| grid.at(cx + x / ground_scale, cy + z / ground_scale);
         let square = towns::Square { origin: land.origin, unit_m: land.unit_m, centre, half, ground_scale };
-        let stations: Vec<[f64; 2]> = lifts.stations.iter().map(|s| [s.at[0], s.at[2]]).collect();
         let valley = towns::valley_roads(roads, villages, &stations, &square, &ground_at);
         let mut under = village_shapes(villages, half_m, piste_px);
         under.extend(road_shapes(&valley, land.origin, land.unit_m, centre, half, ground_scale, piste_px));
@@ -1968,6 +2067,19 @@ impl Scene {
             let mut map = piste_map(painted, centre, half, ground_scale, piste_px);
             map.shapes.splice(0..0, under);
             map
+        });
+        // The real forest, off whatever is painted on the snow, the lifts' ways and the houses.
+        let alpine = alpine.map(|land| {
+            let mut painted = Painted::new(piste_px as usize);
+            for shape in pistes.iter().flat_map(|map| &map.shapes) {
+                let mut points: Vec<[f64; 2]> = shape.points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
+                if shape.area {
+                    painted.area(&points);
+                    points.extend(points.first().copied());
+                }
+                painted.line(&points, f64::from(shape.edge_width));
+            }
+            Arc::new(AlpineMap::new(land, paths.iter().map(|p| [p[0], p[2]]), Some(painted)))
         });
         let place_labels: Vec<MapLabel> = labels
             .iter()
@@ -1987,6 +2099,7 @@ impl Scene {
                     lift_type: None,
                     colour: None,
                     open: None,
+                    food: None,
                     line: None,
                 }
             })
@@ -2050,6 +2163,23 @@ impl Scene {
             name.as_ref().filter(|n| !n.is_empty()).or(reference.as_ref().filter(|n| !n.is_empty())).cloned()
         };
         let mut labels = place_labels;
+        // A hut before a snack stand.
+        labels.extend(eateries.iter().map(|e| MapLabel {
+            kind: LabelKind::Food,
+            name: e.name.clone(),
+            at: [e.x, ground_at([e.x, e.z]), e.z],
+            rank: match e.kind {
+                EateryKind::Hut => 2.0,
+                EateryKind::Restaurant => 1.0,
+                _ => 0.0,
+            },
+            reach: 1.0,
+            lift_type: None,
+            colour: None,
+            open: None,
+            food: Some(e.kind),
+            line: None,
+        }));
         for (k, ((lift, info), line)) in view.lifts.iter().zip(&view.lift_info).zip(&lift_lines).enumerate() {
             let (Some(name), Some(at)) = (named(&info.name, &info.reference), midway(line)) else { continue };
             let lift_type = lift.facts.lift_type.clone();
@@ -2062,6 +2192,7 @@ impl Scene {
                 lift_type,
                 colour: None,
                 open: None,
+                food: None,
                 line: Some(k),
             });
         }
@@ -2081,6 +2212,7 @@ impl Scene {
                 lift_type: None,
                 colour: Some(piste.colour),
                 open: None,
+                food: None,
                 line: piste_lines[k].as_ref().map(|_| k),
             });
         }
@@ -2110,6 +2242,7 @@ impl Scene {
             turn: look::number(&["resort", "turnsPerMinute"]) * 2.0 * PI / 60.0,
             tree_m: r.tree_m,
             half,
+            alpine: alpine.is_some(),
             piste_shapes: view.pistes.clone(),
             piste_infos: view.piste_info.clone(),
             square,
@@ -2125,6 +2258,7 @@ impl Scene {
             world,
             terrain,
             terrain_look,
+            alpine,
             pistes,
             street: None,
             layers,
@@ -2240,6 +2374,9 @@ impl Scene {
                 live.fly = None;
             }
         }
+        if r.alpine {
+            keep_on_land(&mut live.cam, r, dt, live.fly.is_some());
+        }
         let t = live.real;
         // The phone: on a lift, in a cabin of its own; else a skier where it is.
         if let Some(st) = live.you_state.as_mut() {
@@ -2319,6 +2456,29 @@ impl Scene {
             you: live.you.map(|you| YouOnScreen { model, ..you_on_screen(r, &view, you, w, h) }),
             route_end: route::route_end_on_screen(r, live, &view, w, h),
         }
+    }
+}
+
+/// On the alpine map: what's looked at stays on the land, off the edge that melts into the sky, and the camera over it.
+/// `flying`: the camera is on its way somewhere, and minds its own height.
+fn keep_on_land(cam: &mut View, r: &ResortFrame, dt: f64, flying: bool) {
+    let reach = r.half * r.ground_scale * LOOK_TO;
+    for i in [0, 2] {
+        cam.target[i] = cam.target[i].clamp(-reach, reach);
+    }
+    if !flying {
+        let ground = r.ground(cam.target[0], cam.target[2]);
+        cam.target[1] += (ground - cam.target[1]) * (1.0 - (-dt / 0.2).exp());
+        if (ground - cam.target[1]).abs() < 0.5 {
+            cam.target[1] = ground;
+        }
+    }
+    for _ in 0..40 {
+        let [x, y, z] = eye_of(cam);
+        if y > r.ground(x, z) + EYE_UP_M || cam.pitch > 1.4 {
+            break;
+        }
+        cam.pitch += 0.02;
     }
 }
 

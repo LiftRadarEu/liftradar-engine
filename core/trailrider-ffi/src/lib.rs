@@ -13,6 +13,7 @@
 //! 3. `Scene::frame` moves it on each frame: the camera's matrix, the sun, the chairs and figures
 //!    where they are now, and how far along the replay is.
 
+mod alpine;
 mod gpx;
 mod kits;
 mod loader;
@@ -22,6 +23,10 @@ mod resort;
 mod scene;
 mod whereabouts;
 
+pub use alpine::{
+    AlpineInfo, AlpineMap, AlpinePace, AlpineQuality, AlpineSeen, CoverPicture, NormalLevel, PaceFound, PlotSeen, TerrainCredit,
+    TerrainFile, alpine_quality_below, guess_alpine_quality,
+};
 pub use gpx::{GpxSummary, read_gpx};
 pub use loader::{DayLoader, DayStats, MapTileRequest, PisteMetres, StreetMapRequest, TileRequest};
 pub use realistic::{DetailTile, detail_tile};

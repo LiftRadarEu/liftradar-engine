@@ -341,7 +341,7 @@ fn the_names_over_a_resort_by_their_layers_and_the_zoom() {
     // The places' only, at first; from afar, no lift's or piste's even when they're on.
     let first = scene.frame(0.016, 400.0, 800.0);
     assert_eq!(kinds(&first, LabelKind::Lift) + kinds(&first, LabelKind::Piste), 0);
-    scene.set_labels(LabelLayers { places: true, lifts: true, pistes: true });
+    scene.set_labels(LabelLayers { places: true, lifts: true, pistes: true, food: false });
     // Closer, every lift's name, then every piste's.
     let mut lifts = 0;
     let mut pistes = 0;
@@ -357,6 +357,7 @@ fn the_names_over_a_resort_by_their_layers_and_the_zoom() {
                 LabelKind::Piste => assert!(l.colour.is_some() && l.lift_type.is_none(), "{l:?}"),
                 LabelKind::Place => assert!(l.lift_type.is_none() && l.colour.is_none()),
                 LabelKind::Station => panic!("a station's mark with no details given: {l:?}"),
+                LabelKind::Food => panic!("no towns were given: {l:?}"),
             }
         }
         // None covers another.
@@ -367,7 +368,7 @@ fn the_names_over_a_resort_by_their_layers_and_the_zoom() {
         }
     }
     assert!(lifts > 0 && pistes > 0, "lifts {lifts}, pistes {pistes}");
-    scene.set_labels(LabelLayers { places: false, lifts: false, pistes: false });
+    scene.set_labels(LabelLayers { places: false, lifts: false, pistes: false, food: false });
     assert!(scene.frame(0.016, 400.0, 800.0).labels.is_empty(), "every layer off");
 }
 

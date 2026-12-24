@@ -8,7 +8,8 @@ import SwiftUI
 /// the fingers, in points. A tap asks the core what is under it (Scene's pick: a lift or a piste, or nothing) and
 /// tells `onPick` on the main thread (the core marks it in the scene till another tap, or `unpick`). The names
 /// each frame has (Frame's labels: places', lifts', pistes', as `set_labels` says) are written over the land, and
-/// over them the phone's dot where `set_you` says it is (Frame's you), as a map draws it.
+/// over them the phone's dot where `set_you` says it is (Frame's you), as a map draws it. The huts and restaurants
+/// (kind `.food`, when `set_labels` asks for them) are the app's to draw: `onFood` gets them.
 /// With a mouse or a trackpad (an iPad's, or a Mac running the iPad app): a drag moves the land, a scroll (the wheel,
 /// two fingers on the trackpad) zooms where the pointer is, the trackpad's pinch and twist as the fingers', and a
 /// drag with ⌥ or the right button turns the view round and tips it. On a keyboard the arrows move the land, + and −
@@ -20,6 +21,8 @@ struct OrbitPreview: UIViewRepresentable {
     var onPick: ((Picked?) -> Void)?
     /// When a finger starts moving the camera (a drag, a pinch or a twist; not a tap), on the main thread.
     var onMove: (() -> Void)?
+    /// The huts and restaurants on the picture, whenever they change or move, on the main thread.
+    var onFood: (([ScreenLabel]) -> Void)?
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         /// What two fingers are doing, once they've moved enough to tell: tipping the view (both up or down,
@@ -30,6 +33,8 @@ struct OrbitPreview: UIViewRepresentable {
         var renderer: DayRenderer?
         var onPick: ((Picked?) -> Void)?
         var onMove: (() -> Void)?
+        var onFood: (([ScreenLabel]) -> Void)?
+        private var food: [ScreenLabel] = []
         private var lastPan = CGPoint.zero
         private var lastTouches = 0
         private var lastPinch: CGFloat = 1
@@ -40,6 +45,16 @@ struct OrbitPreview: UIViewRepresentable {
         private var twoStart: (a: CGPoint, b: CGPoint)?
 
         init(scene: Scene) { self.scene = scene }
+
+        /// This frame's names, without the huts and restaurants, which `onFood` gets when they changed.
+        func names(_ labels: [ScreenLabel]) -> [ScreenLabel] {
+            let now = labels.filter { $0.kind == .food }
+            if now != food {
+                food = now
+                onFood?(now)
+            }
+            return now.isEmpty ? labels : labels.filter { $0.kind != .food }
+        }
 
         @objc func panned(_ g: UIPanGestureRecognizer) {
             guard let view = g.view else { return }
@@ -177,7 +192,7 @@ struct OrbitPreview: UIViewRepresentable {
             let scene = scene
             DispatchQueue.global(qos: .userInitiated).async { [weak c, weak view, weak names] in
                 guard c != nil, view != nil else { return }
-                let renderer = DayRenderer(scene: scene, device: device) { [weak names, weak view] f in
+                let renderer = DayRenderer(scene: scene, device: device) { [weak c, weak names, weak view] f in
                     // While the camera stands still only the chairs go round: stillFps is smooth enough for them
                     // (Frame's still), till a finger or a glide moves it.
                     let fps = f.still ? Self.stillFps : Self.movingFps
@@ -186,12 +201,12 @@ struct OrbitPreview: UIViewRepresentable {
                     }
                     let (labels, you, end) = (f.labels, f.you, f.routeEnd)
                     if Thread.isMainThread {
-                        names?.labels = labels
+                        if let c { names?.labels = c.names(labels) }
                         names?.you = you
                         names?.routeEnd = end
                     } else {
                         DispatchQueue.main.async {
-                            names?.labels = labels
+                            if let c { names?.labels = c.names(labels) }
                             names?.you = you
                             names?.routeEnd = end
                         }
@@ -209,6 +224,7 @@ struct OrbitPreview: UIViewRepresentable {
         }
         c.onPick = onPick
         c.onMove = onMove
+        c.onFood = onFood
         view.onMove = onMove
         let pan = UIPanGestureRecognizer(target: c, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 2
@@ -236,6 +252,7 @@ struct OrbitPreview: UIViewRepresentable {
     func updateUIView(_ view: MTKView, context: Context) {
         context.coordinator.onPick = onPick
         context.coordinator.onMove = onMove
+        context.coordinator.onFood = onFood
         (view as? KeyedMTKView)?.onMove = onMove
     }
 }
@@ -365,7 +382,7 @@ final class MapLabelsView: UIView {
             let before: CGFloat = switch label.kind {
             case .lift: Self.mark + Self.gap
             case .piste: Self.dot + Self.gap
-            case .place, .station: 0
+            case .place, .station, .food: 0
             }
             let lead: CGFloat = place ? 7 : 5
             let width = lead + before + size.width + 7
@@ -381,7 +398,7 @@ final class MapLabelsView: UIView {
                 UIBezierPath(ovalIn: ring).fill()
                 Self.pisteColor(label.colour).setFill()
                 UIBezierPath(ovalIn: ring.insetBy(dx: 1, dy: 1)).fill()
-            case .place, .station:
+            case .place, .station, .food:
                 break
             }
             text.draw(at: CGPoint(x: box.minX + lead + before, y: box.minY + 2), withAttributes: attributes)

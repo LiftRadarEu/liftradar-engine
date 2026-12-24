@@ -10,7 +10,6 @@ import * as d from 'typegpu/data';
 import type { MapStyle } from '../animation-api';
 import type { AlpineLand } from './alpineLand.ts';
 import { type AlpineLayer, createAlpineLayer } from './alpineLayer.ts';
-import type { Forest } from './alpineTrees.ts';
 import { rgb } from './common.ts';
 import { overFrame } from './framePass.ts';
 import {
@@ -156,10 +155,10 @@ export function createTerrainLayer(
     },
     /** Replace the terrain with an n x n row-major height grid. */
     /** `look` (realistic map only): the core's texture over the land, n x n (realistic.ts terrainLook). */
-    set(heightData: Float32Array, n: number, picture?: ImageData, look?: Uint8Array, wide?: { land: AlpineLand; forest: Forest }) {
+    set(heightData: Float32Array, n: number, picture?: ImageData, look?: Uint8Array, wide?: AlpineLand) {
       // The alpine map draws the land itself, to the horizon (alpineLayer.ts).
       const formats = { color: colorFormat, depth: depthFormat, samples: SAMPLES };
-      alpine = wide ? createAlpineLayer(device, formats, terrainLayout, wide.land, wide.forest) : null;
+      alpine = wide ? createAlpineLayer(device, formats, terrainLayout, wide) : null;
       // The heights, a texel a grid point, as on the phones.
       const heightTexture = device.createTexture({
         size: [n, n],

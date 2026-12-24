@@ -1,7 +1,7 @@
 //! Which models each world builds its lifts, trees, houses and figures from: the same mapping as
 //! web/src/animation/meshes.ts (LIFT_KITS, CARTOON_PROPS, FANTASY_PROPS, REALISTIC_PROPS) and
 //! models.ts (FANTASY_FIGURE, REAL_FIGURE). The realistic world has its own trees, lifts, skier and
-//! snowboarder; its houses are the cartoon ones (docs/realistic-plan.md).
+//! snowboarder; its houses are the cartoon ones, but on the alpine map (docs/alpine-plan.md).
 
 use crate::scene::World;
 use trailrider_core::ski::LiftKind;
@@ -204,6 +204,9 @@ pub fn prop_kit(world: World) -> &'static PropKit {
         World::Realistic => &REALISTIC_PROPS,
     }
 }
+
+/// The alpine map's houses.
+pub const ALPINE_HOUSES: [&str; 3] = ["realHouse", "realHouseWood", "realHousePlaster"];
 
 /// Which of a kit's houses a house's shade gives it.
 pub fn roof_of(shade: f64) -> usize {

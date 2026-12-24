@@ -2,7 +2,7 @@
 // over both. Web only while this is a prototype: added after TERRAIN_WGSL, whose light, sky and tone they share.
 import { TERRAIN_WGSL } from './generated/shaders.ts';
 
-export const CHUNK = 64; // cells a side of a piece of land
+const CHUNK = 64; // the core's alpine::view::CHUNK: cells a side of a piece of land
 const SIDE = CHUNK + 1;
 
 export const ALPINE_WGSL = /* wgsl */ `${TERRAIN_WGSL}
