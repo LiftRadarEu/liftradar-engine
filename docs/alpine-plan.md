@@ -1,8 +1,8 @@
 # The alpine map (prototype)
 
 A resort on its own land as it is: terrain from national surveys and its real forest, a cut-out piece that melts
-into the sky at its edges, as the map before it. Drawn on the web only so far (WebGPU), in the resort viewer with
-`alpine: '<where the packs are>'`; a resort with no pack is drawn as before. What it is made of comes from the core
+into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in the resort viewer with
+`alpine: '<where the packs are>'`, and on the iPhone (Metal), not yet on Android; a resort with no pack is drawn as before. What it is made of comes from the core
 (`core/trailrider-core/src/alpine/`), which the phones have too ([below](#the-phones)).
 
 - **Packs**: `tools/alpine/pack.py <country>/<id> --out web/public/alpine` (its header has the files and their
@@ -16,7 +16,9 @@ into the sky at its edges, as the map before it. Drawn on the web only so far (W
   `Quality::tier` in `alpine/mod.rs` says what each quality (`high`, `medium`, `low`) loads and draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
   then, on the next visit, the quality below.
 - **Drawing**: `alpineLayer.ts` (the land in pieces by distance, the shadows, worked out only when the sun moves),
-  `alpineShaders.ts`. In the core: which pieces and plots a frame shows (`alpine/view.rs`), and the trees, planted plot
+  the iPhone's `AlpineLayer.swift`. The shaders are shared (`shared/shaders/alpine.wgsl`, `alpine_shadow.wgsl`, over
+  `land.wgsl`, which they share with `terrain.wgsl`); only the mountains round it are the web's own
+  (`alpineShaders.ts`). In the core: which pieces and plots a frame shows (`alpine/view.rs`), and the trees, planted plot
   by plot as the camera nears (`alpine/forest.rs`).
 - **Huts and restaurants**: OpenFreeMap's `poi` layer, read by the core with the towns (`towns.rs`); `huts.rs` keeps
   those along the pistes, `mapLabels.ts` writes them (`labels.food`, off unless asked for). Up the mountain each gets
@@ -37,8 +39,13 @@ into the sky at its edges, as the map before it. Drawn on the web only so far (W
 
 ## The phones
 
-The core's side is done; the Metal and OpenGL ES renderers don't draw the land and forest yet. **Until an engine
-release says they do, an app must not hand a pack over**: the scene it gets is made for a renderer that draws them.
+The iPhone draws it. Android's OpenGL ES renderer doesn't yet: **until an engine release says it does, the Android app
+must not hand a pack over**, as the scene it gets is made for a renderer that draws it.
+
+An iPhone 16 Pro (iOS 27.3) turning the map holds its 60 frames a second in Hintertux at `low`, `medium` and `high`, and
+in Kitzbühel and Špindlerův Mlýn at `medium`, the one it picks, from afar and low over the forest; a frame takes its GPU
+7 to 11 ms there. Dragging the sun's hour quickly, which draws the shadows again, takes Kitzbühel down to 47.
+A frame is one pass, whose samples and depth never leave the GPU's tiles.
 
 What `trailrider-ffi` gives (all of it before `ResortLoader.prepare`):
 
@@ -51,6 +58,8 @@ What `trailrider-ffi` gives (all of it before `ResortLoader.prepare`):
 
 `Scene.alpine()` is then the land, forest and what of them a frame shows (`AlpineMap`), for the renderers.
 
+On the iPhone `Tiles.terrain(loader, quality:, kept:)` does steps 1 to 3, with the files kept in `Tiles.cacheDirectory`.
+
 What an app changes when it takes the release:
 
 - **The engine's version**, and the steps above where it fetches tiles.
@@ -59,15 +68,15 @@ What an app changes when it takes the release:
   picture, whenever they change. The app draws the marks and has their switch. A `when` or `switch` of its own over
   `LabelKind` needs the new case.
 - **Credits**: "Terrain: Mapterhorn, ESA WorldCover" on the map, linking to https://liftradar.eu/sources#terrain.
-- **Offline copies**: keep `meta.json` and that quality's files with the resort's tiles. A file's name has its content's
+- **Offline copies** (`Tiles.terrain`'s `kept` hears the names on the iPhone): keep `meta.json` and that quality's files with the resort's tiles. A file's name has its content's
   hash, so one already kept never needs fetching again; `meta.json` does, and files it no longer names can go.
-- **Quality**: keep what the phone turned out to manage (`AlpinePace`, `alpine_quality_below`) for the next visit.
+- **Quality**: `OrbitPreview` draws less of the map while its frames are slow. When even the least is too much, its
+  `onSlow` gives the quality to load the next time, for the app to keep.
 
 ## Before it goes on the site
 
 - Measure on an older iPhone and one more Android phone.
-- The alpine shaders are the web's own: the phones need them in `shared/shaders` and in their renderers.
-- The forest painted far away is smooth. The apps' realistic map still has the cartoon houses.
+- The forest painted far away is smooth. The apps' map without a pack still has the cartoon houses.
 - Packs for every resort. The first three (Hintertux, Kitzbühel, Špindlerův Mlýn) are served from the Worker
   `liftradar-terrain`, which the site's repo deploys (its DEVELOPMENT.md, "Terrain packs").
 

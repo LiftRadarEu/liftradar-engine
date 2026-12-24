@@ -819,21 +819,6 @@ int gridN() {
     return int(_e2);
 }
 
-vec2 terrainUv(vec3 world) {
-    int _e2 = gridN();
-    float _e8 = u_land.spacing;
-    return ((world.xz / vec2((float((_e2 - 1)) * _e8))) + vec2(0.5));
-}
-
-vec2 grooveAcross(vec2 uv) {
-    float s = u_land.trackStep;
-    vec4 _e10 = textureLod(t_tracks, vec2((uv + vec2(s, 0.0))), 0.0);
-    vec4 _e18 = textureLod(t_tracks, vec2((uv - vec2(s, 0.0))), 0.0);
-    vec4 _e27 = textureLod(t_tracks, vec2((uv + vec2(0.0, s))), 0.0);
-    vec4 _e35 = textureLod(t_tracks, vec2((uv - vec2(0.0, s))), 0.0);
-    return vec2((_e10.x - _e18.x), (_e27.x - _e35.x));
-}
-
 vec3 skyColor(vec3 dir) {
     vec3 sun = u_land.sunDir;
     float up = max(dir.y, 0.0);
@@ -863,18 +848,33 @@ vec3 detailAt(vec2 cells) {
     return vec3(t_1.x, ((t_1.yz - vec2(0.5)) / vec2(_e16)));
 }
 
+float pisteMaskAt(vec2 uv) {
+    vec4 _e4 = textureLod(t_map, vec2(uv), 0.0);
+    vec3 c = _e4.xyz;
+    return smoothstep(0.04, 0.15, (1.0 - min(min(c.x, c.y), c.z)));
+}
+
+vec2 terrainUv(vec3 world) {
+    int _e2 = gridN();
+    float _e8 = u_land.spacing;
+    return ((world.xz / vec2((float((_e2 - 1)) * _e8))) + vec2(0.5));
+}
+
+vec2 grooveAcross(vec2 uv_1) {
+    float s = u_land.trackStep;
+    vec4 _e10 = textureLod(t_tracks, vec2((uv_1 + vec2(s, 0.0))), 0.0);
+    vec4 _e18 = textureLod(t_tracks, vec2((uv_1 - vec2(s, 0.0))), 0.0);
+    vec4 _e27 = textureLod(t_tracks, vec2((uv_1 + vec2(0.0, s))), 0.0);
+    vec4 _e35 = textureLod(t_tracks, vec2((uv_1 - vec2(0.0, s))), 0.0);
+    return vec2((_e10.x - _e18.x), (_e27.x - _e35.x));
+}
+
 float whiteAt(vec2 cell) {
     float _e3 = u_real.detailSide;
     float _e9 = u_real.detailSide;
     vec2 wrapped = (cell - (floor((cell / vec2(_e3))) * _e9));
     vec4 _e15 = texelFetch(t_detail, ivec2(wrapped), 0);
     return _e15.w;
-}
-
-float pisteMaskAt(vec2 uv_1) {
-    vec4 _e4 = textureLod(t_map, vec2(uv_1), 0.0);
-    vec3 c = _e4.xyz;
-    return smoothstep(0.04, 0.15, (1.0 - min(min(c.x, c.y), c.z)));
 }
 
 void main() {
@@ -1330,6 +1330,906 @@ void main() {
             var detailSide: Float
                 get() = floats[36]
                 set(v) { floats[36] = v }
+        }
+    }
+    object Alpine {
+        val NEAR_VERTEX = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct TerrainParams {
+    mat4x4 viewProj;
+    vec3 eye;
+    float spacing;
+    vec3 sunDir;
+    float fogNear;
+    vec3 sunColor;
+    float fogFar;
+    float time;
+    float trackStep;
+    uint n;
+};
+struct AlpineOut {
+    vec4 pos;
+    vec3 world;
+};
+const uint SIDE = 65u;
+
+layout(std140) uniform B_land { TerrainParams u_land; };
+
+uniform highp sampler2D t_heights;
+
+layout(location = 0) in vec4 _p2vs_location0;
+smooth out vec3 _vs2fs_location0;
+
+float gridSpacing() {
+    float _e2 = u_land.spacing;
+    return _e2;
+}
+
+int gridN() {
+    uint _e2 = u_land.n;
+    return int(_e2);
+}
+
+float halfSize() {
+    int _e0 = gridN();
+    float _e4 = gridSpacing();
+    return ((float((_e0 - 1)) * _e4) * 0.5);
+}
+
+float heightAtCell(int c, int r) {
+    int _e2 = gridN();
+    vec4 _e14 = texelFetch(t_heights, ivec2(min(max(c, 0), (_e2 - 1)), min(max(r, 0), (_e2 - 1))), 0);
+    return _e14.x;
+}
+
+ivec2 cellOf(uint v_1, vec2 first, int n) {
+    int k = int((v_1 % 4225u));
+    return min(max((ivec2(first) + ivec2((k % 65), (k / 65))), ivec2(0)), ivec2((n - 1)));
+}
+
+void main() {
+    uint v = uint(gl_VertexID);
+    vec4 piece = _p2vs_location0;
+    AlpineOut out_ = AlpineOut(vec4(0.0), vec3(0.0));
+    int _e3 = gridN();
+    ivec2 _e4 = cellOf(v, piece.xy, _e3);
+    float drop = ((v >= 4225u) ? piece.z : 0.0);
+    float _e16 = u_land.spacing;
+    float _e18 = halfSize();
+    float _e22 = heightAtCell(_e4.x, _e4.y);
+    float _e28 = u_land.spacing;
+    float _e30 = halfSize();
+    out_.world = vec3(((float(_e4.x) * _e16) - _e18), (_e22 - drop), ((float(_e4.y) * _e28) - _e30));
+    mat4x4 _e36 = u_land.viewProj;
+    vec3 _e38 = out_.world;
+    out_.pos = (_e36 * vec4(_e38, 1.0));
+    AlpineOut _e42 = out_;
+    gl_Position = _e42.pos;
+    _vs2fs_location0 = _e42.world;
+    return;
+}
+"""
+        val NEAR_FRAGMENT = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct TerrainParams {
+    mat4x4 viewProj;
+    vec3 eye;
+    float spacing;
+    vec3 sunDir;
+    float fogNear;
+    vec3 sunColor;
+    float fogFar;
+    float time;
+    float trackStep;
+    uint n;
+};
+struct RealParams {
+    mat4x4 invViewProj;
+    float exposure;
+    float tonemap;
+    float sunStrength;
+    float skyStrength;
+    float wrap;
+    float aoStrength;
+    float rockFrom;
+    float rockTo;
+    float gullySnow;
+    float northSnow;
+    float forest;
+    float detail;
+    float haze;
+    float sparkle;
+    float pisteAccent;
+    float pisteFill;
+    float groomed;
+    float sunDisc;
+    float detailCells;
+    float detailGain;
+    float detailSide;
+};
+struct AlpineParams {
+    float halfM;
+    float treesM;
+    float hazeM;
+    float treeBase;
+    float cut;
+};
+struct AlpineOut {
+    vec4 pos;
+    vec3 world;
+};
+struct Surface {
+    vec3 albedo;
+    vec3 normal;
+    float rough;
+};
+const uint SIDE = 65u;
+
+layout(std140) uniform B_land { TerrainParams u_land; };
+
+layout(std140) uniform B_real { RealParams u_real; };
+
+uniform highp sampler2D t_heights;
+
+uniform highp sampler2D t_light;
+
+uniform highp sampler2D t_map;
+
+uniform highp sampler2D t_look;
+
+uniform highp sampler2D t_detail;
+
+uniform highp sampler2D t_picked;
+
+layout(std140) uniform B_alpine { AlpineParams u_alpine; };
+
+uniform highp sampler2D t_normals;
+
+uniform highp sampler2D t_cover;
+
+smooth in vec3 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 aces(vec3 x) {
+    vec3 a = (x * ((x * 2.51) + vec3(0.03)));
+    vec3 b = ((x * ((x * 2.43) + vec3(0.59))) + vec3(0.14));
+    return pow(clamp((a / b), vec3(0.0), vec3(1.0)), vec3(0.45454547));
+}
+
+vec3 agx(vec3 x_1) {
+    mat3x3 inset = mat3x3(vec3(0.842479, 0.0423282, 0.0423757), vec3(0.0784336, 0.878469, 0.0784336), vec3(0.0792237, 0.0791661, 0.879143));
+    mat3x3 outset = mat3x3(vec3(1.196879, -0.0528969, -0.0529716), vec3(-0.0980209, 1.151903, -0.0980435), vec3(-0.0990297, -0.0989612, 1.151074));
+    vec3 v = clamp(log2(max((inset * x_1), vec3(1e-10))), vec3(-12.47393), vec3(4.026069));
+    vec3 t = ((v + vec3(12.47393)) / vec3(16.5));
+    vec3 t2_ = (t * t);
+    vec3 t4_ = (t2_ * t2_);
+    vec3 curve = ((((((((t4_ * t2_) * 15.5) - ((t4_ * t) * 40.14)) + (t4_ * 31.96)) - ((t2_ * t) * 6.868)) + (t2_ * 0.4298)) + (t * 0.1191)) - vec3(0.00232));
+    return clamp((outset * curve), vec3(0.0), vec3(1.0));
+}
+
+vec3 toneMapped(vec3 e, float tonemap) {
+    if ((tonemap > 0.5)) {
+        vec3 _e4 = agx(e);
+        return _e4;
+    }
+    vec3 _e5 = aces(e);
+    return _e5;
+}
+
+vec3 skyColor(vec3 dir) {
+    vec3 sun = u_land.sunDir;
+    float up = max(dir.y, 0.0);
+    float cosSun = max(dot(dir, sun), 0.0);
+    float low = (1.0 - smoothstep(0.02, 0.35, sun.y));
+    vec3 horizon = mix(vec3(0.58, 0.7, 0.88), vec3(0.928, 0.616, 0.4224), ((low * pow(cosSun, 3.0)) * 0.8));
+    vec3 base = mix(horizon, vec3(0.07, 0.18, 0.55), pow(up, 0.45));
+    vec3 _e39 = u_land.sunColor;
+    vec3 sunLin = pow(_e39, vec3(2.2));
+    vec3 glow = (sunLin * ((pow(cosSun, 8.0) * 0.25) + (pow(cosSun, 90.0) * 0.8)));
+    float _e60 = u_real.sunDisc;
+    vec3 disc = (sunLin * ((smoothstep(0.99975, 0.9999, cosSun) * 30.0) * _e60));
+    return (base + ((glow + disc) * smoothstep(-0.05, 0.02, dir.y)));
+}
+
+vec4 realToScreen(vec3 x_2) {
+    float _e3 = u_real.exposure;
+    float _e7 = u_real.tonemap;
+    vec3 _e8 = toneMapped((x_2 * _e3), _e7);
+    return vec4(_e8, 1.0);
+}
+
+vec3 detailAt(vec2 cells) {
+    float _e5 = u_real.detailCells;
+    vec4 t_1 = texture(t_detail, vec2((cells / vec2(_e5))));
+    float _e16 = u_real.detailGain;
+    return vec3(t_1.x, ((t_1.yz - vec2(0.5)) / vec2(_e16)));
+}
+
+float pisteMaskAt(vec2 uv) {
+    vec4 _e4 = textureLod(t_map, vec2(uv), 0.0);
+    vec3 c = _e4.xyz;
+    return smoothstep(0.04, 0.15, (1.0 - min(min(c.x, c.y), c.z)));
+}
+
+vec2 onSquare(vec2 xz, float half_, uvec2 texels) {
+    vec2 n_1 = vec2(texels);
+    return ((((((xz / vec2(half_)) * 0.5) + vec2(0.5)) * (n_1 - vec2(1.0))) + vec2(0.5)) / n_1);
+}
+
+vec3 unpacked(vec2 slope) {
+    return normalize(vec3(slope.x, sqrt(max((1.0 - dot(slope, slope)), 0.01)), slope.y));
+}
+
+float rimOf(vec2 xz_1) {
+    float _e8 = u_alpine.halfM;
+    float edge = (max(abs(xz_1.x), abs(xz_1.y)) / (2.0 * _e8));
+    float _e14 = u_alpine.cut;
+    return (_e14 * smoothstep(0.41, 0.49, edge));
+}
+
+vec3 throughAir(vec3 rgb_1, vec3 world, float clear) {
+    float _e4 = rimOf(world.xz);
+    vec3 _e7 = u_land.eye;
+    vec3 toLand = (world - _e7);
+    float far = length(toLand);
+    float _e14 = u_land.eye.y;
+    float height = max(((world.y + _e14) * 0.5), 0.0);
+    float _e23 = u_alpine.hazeM;
+    float _e27 = u_real.haze;
+    float air = (1.0 - exp((((-(far) / _e23) * _e27) * exp((-(max((height - 1200.0), 0.0)) / 7000.0)))));
+    vec3 _e52 = skyColor(normalize(vec3(toLand.x, max(toLand.y, ((0.02 * far) * (1.0 - _e4))), toLand.z)));
+    return mix(mix(rgb_1, (_e52 * 0.95), (air * (1.0 - clear))), _e52, _e4);
+}
+
+Surface canopy(vec3 world_1, vec3 n, float metresPerPx, float blot) {
+    Surface out_ = Surface(vec3(0.0), vec3(0.0), 0.0);
+    vec2 p = (vec2(((world_1.x * 0.83) + (world_1.z * 0.55)), ((world_1.z * 0.83) - (world_1.x * 0.55))) / vec2(5.2));
+    vec3 _e22 = detailAt(p);
+    vec3 fine = _e22.xyz;
+    vec3 _e32 = detailAt(((world_1.xz / vec2(17.0)) + vec2(5.0, 29.0)));
+    vec3 clump = _e32.xyz;
+    float seen = (1.0 - smoothstep(1.2, 4.0, metresPerPx));
+    float seenClump = (1.0 - smoothstep(5.0, 16.0, metresPerPx));
+    float crown = smoothstep(0.3, 0.7, fine.x);
+    vec3 _e56 = detailAt(((world_1.xz / vec2(130.0)) + vec2(41.0, 7.0)));
+    float stand = smoothstep(0.25, 0.75, _e56.x);
+    float shade = ((mix(0.75, mix(0.35, 1.15, crown), seen) * mix(1.0, (0.6 + (0.8 * clump.x)), seenClump)) * mix(0.72, 1.2, stand));
+    float snowy = ((0.07 + (0.1 * smoothstep(0.35, 0.8, blot))) + ((0.1 * (crown - 0.5)) * seen));
+    out_.albedo = (mix(vec3(0.024, 0.043, 0.022), vec3(0.6, 0.58, 0.55), snowy) * shade);
+    vec2 tilt = (((fine.yz * 0.55) * seen) + ((clump.yz * 0.35) * seenClump));
+    out_.normal = normalize((n - vec3(tilt.x, 0.0, tilt.y)));
+    out_.rough = 1.0;
+    Surface _e121 = out_;
+    return _e121;
+}
+
+vec3 lit(Surface s, float sunlight, float open) {
+    vec3 sun_1 = u_land.sunDir;
+    vec3 _e8 = u_land.sunColor;
+    float _e14 = u_real.sunStrength;
+    vec3 sunLin_1 = (pow(_e8, vec3(2.2)) * _e14);
+    float ndl = dot(s.normal, sun_1);
+    float _e20 = u_real.wrap;
+    float _e24 = u_real.wrap;
+    float diffuse = mix(clamp(((ndl + _e20) / (1.0 + _e24)), 0.0, 1.0), max(ndl, 0.0), s.rough);
+    float daylight = (0.35 + (0.65 * smoothstep(-0.05, 0.4, sun_1.y)));
+    float _e45 = u_real.skyStrength;
+    vec3 sky = (vec3(0.3, 0.45, 0.8) * ((((_e45 * 1.25) * daylight) * (0.55 + (0.45 * s.normal.y))) * open));
+    vec3 bounce = (((sunLin_1 * 0.05) * open) * smoothstep(0.0, 0.3, sun_1.y));
+    return (s.albedo * (((sunLin_1 * (diffuse * sunlight)) + sky) + bounce));
+}
+
+float rockiness(float steep, float bare, float forest, float ragged) {
+    float shift = (ragged + mix(0.1, -0.13, bare));
+    float _e10 = u_real.rockFrom;
+    float _e14 = u_real.rockTo;
+    return (smoothstep((_e10 + shift), (_e14 + shift), steep) * (1.0 - (forest * 0.8)));
+}
+
+void main() {
+    AlpineOut in_ = AlpineOut(gl_FragCoord, _vs2fs_location0);
+    Surface surface = Surface(vec3(0.0), vec3(0.0), 0.0);
+    vec3 rgb = vec3(0.0);
+    vec3 world_2 = in_.world;
+    float _e5 = u_alpine.halfM;
+    vec2 _e8 = onSquare(world_2.xz, _e5, uvec2(textureSize(t_heights, 0).xy));
+    float _e14 = u_alpine.halfM;
+    vec2 _e17 = onSquare(world_2.xz, _e14, uvec2(textureSize(t_normals, 0).xy));
+    vec4 _e18 = texture(t_normals, vec2(_e17));
+    vec3 _e20 = unpacked(_e18.xy);
+    float _e26 = u_alpine.halfM;
+    vec2 _e29 = onSquare(world_2.xz, _e26, uvec2(textureSize(t_cover, 0).xy));
+    vec4 here = texture(t_cover, vec2(_e29));
+    float _e34 = u_alpine.halfM;
+    vec2 mapUv = ((world_2.xz / vec2((2.0 * _e34))) + vec2(0.5));
+    vec4 _e44 = texture(t_light, vec2(mapUv));
+    float sunlight_1 = _e44.x;
+    vec4 lk = texture(t_look, vec2(_e8));
+    float _e50 = fwidth(world_2.x);
+    float _e52 = fwidth(world_2.z);
+    float metresPerPx_1 = (_e50 + _e52);
+    vec3 _e58 = detailAt((world_2.xz / vec2(7.0)));
+    float fbm = _e58.x;
+    vec3 _e68 = detailAt(((world_2.xz / vec2(23.0)) + vec2(3.0, 17.0)));
+    float mid = _e68.x;
+    vec3 _e78 = detailAt(((world_2.xz / vec2(90.0)) + vec2(11.0, 5.0)));
+    float big = _e78.x;
+    vec3 _e82 = u_land.eye;
+    float away = length((world_2 - _e82));
+    vec4 _e87 = texture(t_map, vec2(mapUv));
+    vec3 pisteColor = _e87.xyz;
+    float piste = smoothstep(0.04, 0.15, (1.0 - min(min(pisteColor.x, pisteColor.y), pisteColor.z)));
+    float _e103 = u_alpine.halfM;
+    float reach = ((metresPerPx_1 * 0.75) / (2.0 * _e103));
+    float _e110 = pisteMaskAt((mapUv + vec2(reach, 0.0)));
+    float _e114 = pisteMaskAt((mapUv - vec2(reach, 0.0)));
+    float _e119 = pisteMaskAt((mapUv + vec2(0.0, reach)));
+    float _e123 = pisteMaskAt((mapUv - vec2(0.0, reach)));
+    float outside = min(min(_e110, _e114), min(_e119, _e123));
+    vec4 _e128 = texture(t_picked, vec2(mapUv));
+    vec2 mark = _e128.xy;
+    float full = (mark.x * max(piste, smoothstep(1.0, 6.0, metresPerPx_1)));
+    float faded = ((mark.y * (1.0 - mark.x)) * 0.35);
+    float _e148 = u_real.pisteAccent;
+    float line = ((((piste * (1.0 - outside)) * _e148) * 0.8) * (1.0 - faded));
+    vec3 pale = (vec3(1.0) - pisteColor);
+    vec3 hue = (vec3(1.0) - ((pale / vec3(max(max(max(pale.x, pale.y), pale.z), 0.0001))) * 0.3));
+    vec3 accent = pow(hue, vec3(8.8));
+    float _e179 = u_real.pisteFill;
+    float _e188 = u_real.pisteFill;
+    vec3 paler = mix(vec3(1.0), pow(hue, vec3((3.3 * max(_e179, 1.0)))), ((piste * min(_e188, 1.0)) * 0.9));
+    vec3 wash = mix(mix(paler, vec3(1.0), faded), accent, full);
+    float steep_1 = (1.0 - _e20.y);
+    float north = ((-(_e20.z) / max(length(_e20.xz), 0.001)) * smoothstep(0.03, 0.15, steep_1));
+    float hollow = (((lk.y - 0.5) * 0.6) + ((lk.z - 0.5) * 0.4));
+    float _e226 = u_real.gullySnow;
+    float _e232 = u_real.northSnow;
+    float _e253 = u_real.detail;
+    float ragged_1 = clamp(((((hollow * _e226) * 0.3) + ((north * _e232) * 0.08)) + (((((fbm - 0.5) * 0.14) + ((mid - 0.5) * 0.12)) + ((big - 0.5) * 0.1)) * _e253)), -0.16, 0.2);
+    float wood = (smoothstep(0.3, 0.55, (here.x + ((mid - 0.5) * 0.5))) * (1.0 - piste));
+    float _e272 = rockiness(steep_1, here.y, wood, ragged_1);
+    float rock = (_e272 * (1.0 - (piste * 0.8)));
+    float _e292 = u_real.detailCells;
+    vec2 q = (mix(vec2((world_2.x / 1.2), (world_2.z / 6.0)), (world_2.xz / vec2(3.0)), rock) / vec2(_e292));
+    vec2 qx = dFdx(q);
+    vec2 qy = dFdy(q);
+    float near = (1.0 - smoothstep(1.5, 6.0, metresPerPx_1));
+    float _e304 = u_real.detail;
+    float grain = ((_e304 * near) * mix((0.07 * (1.0 - piste)), 0.9, rock));
+    vec3 _e317 = detailAt((world_2.xz / vec2(14.0)));
+    vec2 coarse = (((_e317.yz * rock) * 0.5) * (1.0 - smoothstep(6.0, 20.0, metresPerPx_1)));
+    vec4 _e330 = textureGrad(t_detail, vec2(q), qx, qy);
+    float _e337 = u_real.detailGain;
+    vec2 slope_1 = (((((_e330.yz - vec2(0.5)) / vec2(_e337)) * 0.8) * grain) + coarse);
+    float _e356 = u_real.detailCells;
+    vec2 sq = (vec2(((world_2.y / 2.5) + (fbm * 3.0)), (world_2.x / 300.0)) / vec2(_e356));
+    vec2 _e361 = dFdx(sq);
+    vec2 _e362 = dFdy(sq);
+    vec4 _e363 = textureGrad(t_detail, vec2(sq), _e361, _e362);
+    float strata = _e363.x;
+    vec3 stone = mix(vec3(0.07, 0.062, 0.055), vec3(0.22, 0.2, 0.18), clamp((((strata * fbm) * 1.2) + ((big - 0.5) * 0.8)), 0.0, 1.0));
+    vec3 blue = mix(vec3(1.0), vec3(0.72, 0.88, 1.0), (here.z * smoothstep(0.12, 0.35, steep_1)));
+    vec3 snow = ((vec3(0.9, 0.92, 0.96) * blue) * ((1.0 + (piste * 0.04)) - (((1.0 - piste) * (fbm - 0.5)) * 0.06)));
+    surface.albedo = mix(mix((snow * wash), accent, line), stone, rock);
+    surface.normal = normalize((_e20 + vec3(slope_1.x, 0.0, slope_1.y)));
+    surface.rough = rock;
+    Surface _e428 = canopy(world_2, _e20, metresPerPx_1, big);
+    float _e431 = u_alpine.treesM;
+    float paint = (wood * smoothstep(0.45, 0.92, (away / _e431)));
+    vec3 _e439 = surface.albedo;
+    surface.albedo = mix((_e439 * (1.0 - (wood * 0.6))), _e428.albedo, paint);
+    vec3 _e449 = surface.normal;
+    surface.normal = normalize(mix(_e449, _e428.normal, paint));
+    float _e455 = surface.rough;
+    surface.rough = max(_e455, paint);
+    float _e464 = u_real.aoStrength;
+    float open_1 = clamp((1.0 - (((1.0 - lk.x) * 1.8) * _e464)), 0.1, 1.0);
+    Surface _e471 = surface;
+    vec3 _e472 = lit(_e471, sunlight_1, open_1);
+    rgb = _e472;
+    vec3 _e474 = rgb;
+    rgb = (_e474 + ((((accent * full) * (1.0 - rock)) * (1.0 - paint)) * 0.6));
+    float _e486 = rimOf(world_2.xz);
+    if ((_e486 >= 1.0)) {
+        discard;
+    }
+    vec3 _e489 = rgb;
+    vec3 _e492 = throughAir(_e489, world_2, (full * 0.7));
+    vec4 _e493 = realToScreen(_e492);
+    _fs2p_location0 = _e493;
+    return;
+}
+"""
+        val TREE_VERTEX = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct TerrainParams {
+    mat4x4 viewProj;
+    vec3 eye;
+    float spacing;
+    vec3 sunDir;
+    float fogNear;
+    vec3 sunColor;
+    float fogFar;
+    float time;
+    float trackStep;
+    uint n;
+};
+struct AlpineParams {
+    float halfM;
+    float treesM;
+    float hazeM;
+    float treeBase;
+    float cut;
+};
+struct TreeOut {
+    vec4 pos;
+    vec3 world;
+    vec3 normal;
+    float up;
+    float seed;
+    float sunlight;
+};
+const uint SIDE = 65u;
+
+layout(std140) uniform B_land { TerrainParams u_land; };
+
+uniform highp sampler2D t_light;
+
+layout(std140) uniform B_alpine { AlpineParams u_alpine; };
+
+layout(location = 0) in vec3 _p2vs_location0;
+layout(location = 1) in vec2 _p2vs_location1;
+layout(location = 2) in uvec4 _p2vs_location2;
+smooth out vec3 _vs2fs_location0;
+smooth out vec3 _vs2fs_location1;
+smooth out float _vs2fs_location2;
+flat out float _vs2fs_location3;
+flat out float _vs2fs_location4;
+
+float rimOf(vec2 xz) {
+    float _e8 = u_alpine.halfM;
+    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
+    float _e14 = u_alpine.cut;
+    return (_e14 * smoothstep(0.41, 0.49, edge));
+}
+
+void main() {
+    vec3 at = _p2vs_location0;
+    vec2 outward = _p2vs_location1;
+    uvec4 tree = _p2vs_location2;
+    TreeOut out_ = TreeOut(vec4(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0.0);
+    float seed = (float((tree.w & 255u)) / 255.0);
+    float _e19 = u_alpine.halfM;
+    float _e27 = u_alpine.treeBase;
+    float _e39 = u_alpine.halfM;
+    vec3 foot = vec3(((((float(tree.x) / 65535.0) * 2.0) - 1.0) * _e19), ((float(tree.z) * 0.1) + _e27), ((((float(tree.y) / 65535.0) * 2.0) - 1.0) * _e39));
+    vec3 _e44 = u_land.eye;
+    float _e49 = u_alpine.treesM;
+    float far = (length((foot - _e44)) / _e49);
+    float _e58 = rimOf(foot.xz);
+    float tall = (((float((tree.w >> 8u)) * 0.15) * (1.0 - _e58)) * (1.0 - smoothstep((0.5 + (seed * 0.38)), (0.62 + (seed * 0.38)), far)));
+    float c = cos((seed * 40.0));
+    float s = sin((seed * 40.0));
+    vec3 turned = vec3(((at.x * c) - (at.z * s)), at.y, ((at.x * s) + (at.z * c)));
+    out_.world = (foot + (((turned * vec3((0.85 + (seed * 0.4)), 1.0, (0.85 + (seed * 0.4)))) - vec3(0.0, 0.04, 0.0)) * tall));
+    mat4x4 _e115 = u_land.viewProj;
+    vec3 _e117 = out_.world;
+    out_.pos = (_e115 * vec4(_e117, 1.0));
+    out_.normal = vec3(((outward.x * c) - (outward.y * s)), 0.42, ((outward.x * s) + (outward.y * c)));
+    out_.up = at.y;
+    out_.seed = seed;
+    float _e143 = u_alpine.halfM;
+    vec4 _e152 = textureLod(t_light, vec2(((foot.xz / vec2((2.0 * _e143))) + vec2(0.5))), 0.0);
+    out_.sunlight = _e152.x;
+    TreeOut _e154 = out_;
+    gl_Position = _e154.pos;
+    _vs2fs_location0 = _e154.world;
+    _vs2fs_location1 = _e154.normal;
+    _vs2fs_location2 = _e154.up;
+    _vs2fs_location3 = _e154.seed;
+    _vs2fs_location4 = _e154.sunlight;
+    return;
+}
+"""
+        val TREE_FRAGMENT = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct TerrainParams {
+    mat4x4 viewProj;
+    vec3 eye;
+    float spacing;
+    vec3 sunDir;
+    float fogNear;
+    vec3 sunColor;
+    float fogFar;
+    float time;
+    float trackStep;
+    uint n;
+};
+struct RealParams {
+    mat4x4 invViewProj;
+    float exposure;
+    float tonemap;
+    float sunStrength;
+    float skyStrength;
+    float wrap;
+    float aoStrength;
+    float rockFrom;
+    float rockTo;
+    float gullySnow;
+    float northSnow;
+    float forest;
+    float detail;
+    float haze;
+    float sparkle;
+    float pisteAccent;
+    float pisteFill;
+    float groomed;
+    float sunDisc;
+    float detailCells;
+    float detailGain;
+    float detailSide;
+};
+struct AlpineParams {
+    float halfM;
+    float treesM;
+    float hazeM;
+    float treeBase;
+    float cut;
+};
+struct Surface {
+    vec3 albedo;
+    vec3 normal;
+    float rough;
+};
+struct TreeOut {
+    vec4 pos;
+    vec3 world;
+    vec3 normal;
+    float up;
+    float seed;
+    float sunlight;
+};
+const uint SIDE = 65u;
+
+layout(std140) uniform B_land { TerrainParams u_land; };
+
+layout(std140) uniform B_real { RealParams u_real; };
+
+uniform highp sampler2D t_detail;
+
+layout(std140) uniform B_alpine { AlpineParams u_alpine; };
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec3 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+flat in float _vs2fs_location3;
+flat in float _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 aces(vec3 x) {
+    vec3 a = (x * ((x * 2.51) + vec3(0.03)));
+    vec3 b = ((x * ((x * 2.43) + vec3(0.59))) + vec3(0.14));
+    return pow(clamp((a / b), vec3(0.0), vec3(1.0)), vec3(0.45454547));
+}
+
+vec3 agx(vec3 x_1) {
+    mat3x3 inset = mat3x3(vec3(0.842479, 0.0423282, 0.0423757), vec3(0.0784336, 0.878469, 0.0784336), vec3(0.0792237, 0.0791661, 0.879143));
+    mat3x3 outset = mat3x3(vec3(1.196879, -0.0528969, -0.0529716), vec3(-0.0980209, 1.151903, -0.0980435), vec3(-0.0990297, -0.0989612, 1.151074));
+    vec3 v = clamp(log2(max((inset * x_1), vec3(1e-10))), vec3(-12.47393), vec3(4.026069));
+    vec3 t = ((v + vec3(12.47393)) / vec3(16.5));
+    vec3 t2_ = (t * t);
+    vec3 t4_ = (t2_ * t2_);
+    vec3 curve = ((((((((t4_ * t2_) * 15.5) - ((t4_ * t) * 40.14)) + (t4_ * 31.96)) - ((t2_ * t) * 6.868)) + (t2_ * 0.4298)) + (t * 0.1191)) - vec3(0.00232));
+    return clamp((outset * curve), vec3(0.0), vec3(1.0));
+}
+
+vec3 toneMapped(vec3 e, float tonemap) {
+    if ((tonemap > 0.5)) {
+        vec3 _e4 = agx(e);
+        return _e4;
+    }
+    vec3 _e5 = aces(e);
+    return _e5;
+}
+
+vec3 skyColor(vec3 dir) {
+    vec3 sun = u_land.sunDir;
+    float up = max(dir.y, 0.0);
+    float cosSun = max(dot(dir, sun), 0.0);
+    float low = (1.0 - smoothstep(0.02, 0.35, sun.y));
+    vec3 horizon = mix(vec3(0.58, 0.7, 0.88), vec3(0.928, 0.616, 0.4224), ((low * pow(cosSun, 3.0)) * 0.8));
+    vec3 base = mix(horizon, vec3(0.07, 0.18, 0.55), pow(up, 0.45));
+    vec3 _e39 = u_land.sunColor;
+    vec3 sunLin = pow(_e39, vec3(2.2));
+    vec3 glow = (sunLin * ((pow(cosSun, 8.0) * 0.25) + (pow(cosSun, 90.0) * 0.8)));
+    float _e60 = u_real.sunDisc;
+    vec3 disc = (sunLin * ((smoothstep(0.99975, 0.9999, cosSun) * 30.0) * _e60));
+    return (base + ((glow + disc) * smoothstep(-0.05, 0.02, dir.y)));
+}
+
+vec4 realToScreen(vec3 x_2) {
+    float _e3 = u_real.exposure;
+    float _e7 = u_real.tonemap;
+    vec3 _e8 = toneMapped((x_2 * _e3), _e7);
+    return vec4(_e8, 1.0);
+}
+
+vec3 detailAt(vec2 cells) {
+    float _e5 = u_real.detailCells;
+    vec4 t_1 = texture(t_detail, vec2((cells / vec2(_e5))));
+    float _e16 = u_real.detailGain;
+    return vec3(t_1.x, ((t_1.yz - vec2(0.5)) / vec2(_e16)));
+}
+
+float rimOf(vec2 xz) {
+    float _e8 = u_alpine.halfM;
+    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
+    float _e14 = u_alpine.cut;
+    return (_e14 * smoothstep(0.41, 0.49, edge));
+}
+
+vec3 throughAir(vec3 rgb, vec3 world, float clear) {
+    float _e4 = rimOf(world.xz);
+    vec3 _e7 = u_land.eye;
+    vec3 toLand = (world - _e7);
+    float far = length(toLand);
+    float _e14 = u_land.eye.y;
+    float height = max(((world.y + _e14) * 0.5), 0.0);
+    float _e23 = u_alpine.hazeM;
+    float _e27 = u_real.haze;
+    float air = (1.0 - exp((((-(far) / _e23) * _e27) * exp((-(max((height - 1200.0), 0.0)) / 7000.0)))));
+    vec3 _e52 = skyColor(normalize(vec3(toLand.x, max(toLand.y, ((0.02 * far) * (1.0 - _e4))), toLand.z)));
+    return mix(mix(rgb, (_e52 * 0.95), (air * (1.0 - clear))), _e52, _e4);
+}
+
+vec3 lit(Surface s_1, float sunlight, float open) {
+    vec3 sun_1 = u_land.sunDir;
+    vec3 _e8 = u_land.sunColor;
+    float _e14 = u_real.sunStrength;
+    vec3 sunLin_1 = (pow(_e8, vec3(2.2)) * _e14);
+    float ndl = dot(s_1.normal, sun_1);
+    float _e20 = u_real.wrap;
+    float _e24 = u_real.wrap;
+    float diffuse = mix(clamp(((ndl + _e20) / (1.0 + _e24)), 0.0, 1.0), max(ndl, 0.0), s_1.rough);
+    float daylight = (0.35 + (0.65 * smoothstep(-0.05, 0.4, sun_1.y)));
+    float _e45 = u_real.skyStrength;
+    vec3 sky = (vec3(0.3, 0.45, 0.8) * ((((_e45 * 1.25) * daylight) * (0.55 + (0.45 * s_1.normal.y))) * open));
+    vec3 bounce = (((sunLin_1 * 0.05) * open) * smoothstep(0.0, 0.3, sun_1.y));
+    return (s_1.albedo * (((sunLin_1 * (diffuse * sunlight)) + sky) + bounce));
+}
+
+void main() {
+    TreeOut in_ = TreeOut(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    Surface s = Surface(vec3(0.0), vec3(0.0), 0.0);
+    vec3 needles = mix(vec3(0.017, 0.038, 0.02), vec3(0.045, 0.058, 0.024), in_.seed);
+    vec3 _e26 = detailAt(((in_.world.xz / vec2(1.3)) + vec2((in_.world.y * 0.9), (in_.seed * 60.0))));
+    float patches = _e26.x;
+    float snowy = (smoothstep(0.52, 0.72, (patches + ((in_.seed - 0.5) * 0.25))) * 0.55);
+    s.albedo = mix(needles, vec3(0.72, 0.736, 0.768), snowy);
+    s.normal = normalize(in_.normal);
+    s.rough = 0.6;
+    float open_1 = mix(0.3, 1.0, smoothstep(0.0, 0.75, in_.up));
+    Surface _e57 = s;
+    vec3 _e60 = lit(_e57, (in_.sunlight * open_1), open_1);
+    vec3 _e63 = throughAir(_e60, in_.world, 0.0);
+    vec4 _e64 = realToScreen(_e63);
+    _fs2p_location0 = _e64;
+    return;
+}
+"""
+        const val BLOCK_LAND = "B_land"
+        const val BLOCK_REAL = "B_real"
+        const val TEXTURE_HEIGHTS = "t_heights"
+        const val TEXTURE_LIGHT = "t_light"
+        const val TEXTURE_TRACKS = "t_tracks"
+        const val TEXTURE_MAP = "t_map"
+        const val TEXTURE_LOOK = "t_look"
+        const val TEXTURE_DETAIL = "t_detail"
+        const val TEXTURE_PICKED = "t_picked"
+        const val BLOCK_ALPINE = "B_alpine"
+        const val TEXTURE_NORMALS = "t_normals"
+        const val TEXTURE_COVER = "t_cover"
+        /** `AlpineParams` as the shaders read it. */
+        class AlpineParams {
+            val floats = FloatArray(5)
+            var halfM: Float
+                get() = floats[0]
+                set(v) { floats[0] = v }
+            var treesM: Float
+                get() = floats[1]
+                set(v) { floats[1] = v }
+            var hazeM: Float
+                get() = floats[2]
+                set(v) { floats[2] = v }
+            var treeBase: Float
+                get() = floats[3]
+                set(v) { floats[3] = v }
+            var cut: Float
+                get() = floats[4]
+                set(v) { floats[4] = v }
+        }
+    }
+    object AlpineShadow {
+        val FULL_SCREEN = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+
+void main() {
+    uint v = uint(gl_VertexID);
+    vec2 p = vec2(-1.0, -1.0);
+    if ((v == 1u)) {
+        p = vec2(3.0, -1.0);
+    }
+    if ((v == 2u)) {
+        p = vec2(-1.0, 3.0);
+    }
+    vec2 _e15 = p;
+    gl_Position = vec4(_e15, 0.0, 1.0);
+    gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
+    return;
+}
+"""
+        val SHADOW_FRAGMENT = """#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct AlpineShadowParams {
+    vec3 sunDir;
+    float litHalf;
+    float nearHalf;
+    float farHalf;
+    float nearN;
+    float farN;
+    float size;
+    float top;
+    float startM;
+};
+layout(std140) uniform B_shadow { AlpineShadowParams u_shadow; };
+
+uniform highp sampler2D t_nearHeights;
+
+uniform highp sampler2D t_farHeights;
+
+layout(location = 0) out vec4 _fs2p_location0;
+
+float heightAt(vec2 xz) {
+    vec4 h = vec4(0.0);
+    float _e8 = u_shadow.nearHalf;
+    bool near = (max(abs(xz.x), abs(xz.y)) < _e8);
+    float _e12 = u_shadow.farN;
+    float _e15 = u_shadow.nearN;
+    float n = (near ? _e15 : _e12);
+    float _e19 = u_shadow.farHalf;
+    float _e22 = u_shadow.nearHalf;
+    vec2 f = clamp(((((xz / vec2((near ? _e22 : _e19))) * 0.5) + vec2(0.5)) * (n - 1.0)), vec2(0.0), vec2((n - 1.001)));
+    ivec2 i_1 = ivec2(f);
+    vec2 t_1 = fract(f);
+    if (near) {
+        vec4 _e45 = texelFetch(t_nearHeights, i_1, 0);
+        vec4 _e53 = texelFetch(t_nearHeights, (i_1 + ivec2(1, 0)), 0);
+        vec4 _e61 = texelFetch(t_nearHeights, (i_1 + ivec2(0, 1)), 0);
+        vec4 _e69 = texelFetch(t_nearHeights, (i_1 + ivec2(1, 1)), 0);
+        h = vec4(_e45.x, _e53.x, _e61.x, _e69.x);
+    } else {
+        vec4 _e74 = texelFetch(t_farHeights, i_1, 0);
+        vec4 _e82 = texelFetch(t_farHeights, (i_1 + ivec2(1, 0)), 0);
+        vec4 _e90 = texelFetch(t_farHeights, (i_1 + ivec2(0, 1)), 0);
+        vec4 _e98 = texelFetch(t_farHeights, (i_1 + ivec2(1, 1)), 0);
+        h = vec4(_e74.x, _e82.x, _e90.x, _e98.x);
+    }
+    float _e102 = h.x;
+    float _e104 = h.y;
+    float _e108 = h.z;
+    float _e110 = h.w;
+    return mix(mix(_e102, _e104, t_1.x), mix(_e108, _e110, t_1.x), t_1.y);
+}
+
+void main() {
+    vec4 pos = gl_FragCoord;
+    float light = 1.0;
+    float t = 0.0;
+    int i = 0;
+    bool local = false;
+    float _e4 = u_shadow.size;
+    float _e14 = u_shadow.litHalf;
+    vec2 xz_1 = ((((pos.xy / vec2(_e4)) * 2.0) - vec2(1.0)) * _e14);
+    float _e17 = heightAt(xz_1);
+    float _e20 = u_shadow.startM;
+    vec3 start = vec3(xz_1.x, (_e17 + (_e20 * 0.3)), xz_1.y);
+    float jitter = fract((52.982918 * fract(dot(floor(pos.xy), vec2(0.06711056, 0.00583715)))));
+    float _e40 = u_shadow.startM;
+    t = (_e40 * (0.6 + (0.4 * jitter)));
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e102 = i;
+            i = (_e102 + 1);
+        }
+        loop_init = false;
+        int _e49 = i;
+        if ((_e49 < 170)) {
+        } else {
+            break;
+        }
+        {
+            vec3 _e54 = u_shadow.sunDir;
+            float _e55 = t;
+            vec3 p = (start + (_e54 * _e55));
+            float _e65 = u_shadow.farHalf;
+            if (!((max(abs(p.x), abs(p.z)) > _e65))) {
+                float _e73 = u_shadow.top;
+                local = (p.y > _e73);
+            } else {
+                local = true;
+            }
+            bool _e76 = local;
+            if (_e76) {
+                break;
+            }
+            float _e77 = light;
+            float _e80 = heightAt(p.xz);
+            float _e84 = t;
+            light = min(_e77, (0.5 + ((30.0 * (p.y - _e80)) / _e84)));
+            float _e89 = light;
+            if ((_e89 <= 0.0)) {
+                break;
+            }
+            float _e92 = t;
+            float _e97 = u_shadow.startM;
+            t = ((_e92 * 1.04) + (_e97 * 0.6));
+        }
+    }
+    float _e104 = light;
+    _fs2p_location0 = vec4(vec3(smoothstep(0.0, 1.0, clamp(_e104, 0.0, 1.0))), 1.0);
+    return;
+}
+"""
+        const val BLOCK_SHADOW = "B_shadow"
+        const val TEXTURE_NEAR_HEIGHTS = "t_nearHeights"
+        const val TEXTURE_FAR_HEIGHTS = "t_farHeights"
+        /** `AlpineShadowParams` as the shaders read it. */
+        class AlpineShadowParams {
+            val floats = FloatArray(12)
+            fun sunDir(v: FloatArray) = v.copyInto(floats, 0, 0, 3)
+            var litHalf: Float
+                get() = floats[3]
+                set(v) { floats[3] = v }
+            var nearHalf: Float
+                get() = floats[4]
+                set(v) { floats[4] = v }
+            var farHalf: Float
+                get() = floats[5]
+                set(v) { floats[5] = v }
+            var nearN: Float
+                get() = floats[6]
+                set(v) { floats[6] = v }
+            var farN: Float
+                get() = floats[7]
+                set(v) { floats[7] = v }
+            var size: Float
+                get() = floats[8]
+                set(v) { floats[8] = v }
+            var top: Float
+                get() = floats[9]
+                set(v) { floats[9] = v }
+            var startM: Float
+                get() = floats[10]
+                set(v) { floats[10] = v }
         }
     }
     object Groove {

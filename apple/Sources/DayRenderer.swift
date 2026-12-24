@@ -25,6 +25,10 @@ final class DayRenderer: NSObject, MTKViewDelegate {
     private let onFrame: (Frame) -> Void
     /// Hears a picture of the day once the panorama is on (`pictureAtS` in), for Biblioteka's card; then let go.
     var onPicture: ((UIImage) -> Void)?
+    /// Hears, on the main thread, what the alpine map's frames take while the camera moves (AlpinePace), as it changes
+    /// how much of it is drawn.
+    var onPace: ((PaceFound) -> Void)?
+    private let pace = AlpinePace()
     /// When the card's picture is taken: the opening panorama, once its first frames are drawn (web preview.ts).
     private static let pictureAtS: Float = 0.5
     /// The card's picture, in its card's shape, from the middle of the frame (web preview.ts PICTURE_W, PICTURE_H).
@@ -91,12 +95,17 @@ final class DayRenderer: NSObject, MTKViewDelegate {
     private var farMeshes: [String: Mesh] = [:]
     /// The meshes that stand still, their instances kept, so those in view are drawn.
     private var layers: [(near: Mesh, far: Mesh, sizing: Sizing, instances: [Float])] = []
-    private let gridIndices: MTLBuffer
+    /// The land's grid; nil where `alpine` draws the land.
+    private let gridIndices: MTLBuffer?
+    /// A resort's real land and forest, drawn in place of the grid; nil without a terrain pack.
+    let alpine: AlpineLayer?
     /// A resort's pistes' names on the snow; nil on a day.
     private let snowNames: SnowNames?
     /// The sun each strip of the light map was last drawn under, and the strip to draw next.
     private var lightSun = [SIMD3<Float>](repeating: SIMD3(.nan, .nan, .nan), count: DayRenderer.shadowStrips)
     private var nextStrip = 0
+    /// Whether the last frame drew shadows: the sun moved, which says nothing of how quick the camera's frames are.
+    private var shaded = false
     private let figure: Mesh
     private let figureInfo: FigureInfo
 
@@ -168,6 +177,7 @@ final class DayRenderer: NSObject, MTKViewDelegate {
                 : (scene.world() == .fantasy ? "fantasySnowFragment" : scene.world() == .realistic ? "realSnowFragment" : "toonFragment")
             terrainPipeline = try pipeline(terrain, "terrainVertex", style)
             skyPipeline = try pipeline(terrain, "skyVertex", "skyFragment")
+            alpine = try scene.alpine().map { try AlpineLayer($0, device: device, colorFormat: Self.colorFormat, samples: Self.samples) }
             // The models and figures: a vertex's 4 float4 and an instance's 2 as attributes, from the vertex and
             // instance buffers.
             let models = try library(GeneratedShaders.Models.source)
@@ -221,9 +231,9 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         spacing = land.spacing
         heightsTexture = Self.floatTexture(device, land.heights, side: n)
         topHeight = land.heights.withUnsafeBytes { $0.bindMemory(to: Float.self).max() ?? 0 }
-        gridIndices = Self.gridIndices(device, n)
+        gridIndices = alpine == nil ? Self.gridIndices(device, n) : nil
         snowNames = SnowNames.of(scene, device: device, queue: queue, colorFormat: Self.colorFormat, samples: Self.samples, slot: Self.instanceSlot)
-        let lightSize = 2 * (n - 1)
+        let lightSize = alpine.map { Int($0.info.lightPx) } ?? 2 * (n - 1)
         light = Self.target(device, lightSize, lightSize)
         tracks = Self.target(device, Self.tracksSize, Self.tracksSize)
         map = Self.mapTexture(device, scene)
@@ -300,6 +310,8 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         guard size.width > 0, size.height > 0, let drawable = view.currentDrawable,
               let commands = queue.makeCommandBuffer()
         else { return }
+        // After the wait for a drawable, which isn't the frame's work.
+        let started = CACurrentMediaTime()
         let points = view.bounds.size
         let f = scene.frame(dt: dt, width: Double(points.width), height: Double(points.height))
         if f.marked != marked {
@@ -312,8 +324,24 @@ final class DayRenderer: NSObject, MTKViewDelegate {
             self.onPicture = nil
             picture(f, commands, points: points, time: now, then: onPicture)
         }
+        if alpine != nil, !f.still, !shaded { time(commands, since: started) }
         commands.present(drawable)
         commands.commit()
+    }
+
+    /// How long a frame of the alpine map takes, the CPU's part or the GPU's, whichever is longer, in whole refreshes
+    /// of a 60 Hz screen: not the time between frames, which Low Power Mode holds at 30 a second whatever they take.
+    private func time(_ commands: MTLCommandBuffer, since start: CFTimeInterval) {
+        let cpu = CACurrentMediaTime() - start
+        let refresh = 1.0 / 60
+        commands.addCompletedHandler { [weak self] done in
+            let took = max(cpu, done.gpuEndTime - done.gpuStartTime)
+            guard took > 0, let found = self?.pace.frame(ms: max(1, (took / refresh).rounded(.up)) * refresh * 1000) else { return }
+            DispatchQueue.main.async {
+                self?.alpine?.detail = found.detail
+                self?.onPace?(found)
+            }
+        }
     }
 
     /// Draws `f` once more, small, into a texture the CPU can read, and hands it over as a picture
@@ -408,22 +436,33 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         picture.depthAttachment.clearDepth = 1
         guard let pass = commands.makeRenderCommandEncoder(descriptor: picture) else { return }
         pass.setFrontFacing(.counterClockwise) // as WebGPU's and OpenGL's
-        pass.setRenderPipelineState(terrainPipeline)
         pass.setDepthStencilState(depthLess)
-        typealias Slot = GeneratedShaders.Terrain.Slot
-        landU.setVertex(pass, Slot.land)
-        landU.setFragment(pass, Slot.land)
-        realU.setVertex(pass, Slot.real)
-        realU.setFragment(pass, Slot.real)
-        pass.setVertexTexture(heightsTexture, index: Slot.heights)
-        pass.setFragmentTexture(heightsTexture, index: Slot.heights)
-        pass.setFragmentTexture(light, index: Slot.light)
-        pass.setFragmentTexture(tracks, index: Slot.tracks)
-        pass.setFragmentTexture(map, index: Slot.map)
-        pass.setFragmentTexture(look, index: Slot.look)
-        pass.setFragmentTexture(detail, index: Slot.detail)
-        pass.setFragmentTexture(pickedMask, index: Slot.picked)
-        pass.drawIndexedPrimitives(type: .triangle, indexCount: (n - 1) * (n - 1) * 6, indexType: .uint32, indexBuffer: gridIndices, indexBufferOffset: 0)
+        /// terrain.wgsl's uniforms and textures, for the land (alpine.wgsl's slots begin with the same) and the sky.
+        func bindLand(_ pass: MTLRenderCommandEncoder) {
+            typealias Slot = GeneratedShaders.Terrain.Slot
+            landU.setVertex(pass, Slot.land)
+            landU.setFragment(pass, Slot.land)
+            realU.setVertex(pass, Slot.real)
+            realU.setFragment(pass, Slot.real)
+            pass.setVertexTexture(heightsTexture, index: Slot.heights)
+            pass.setFragmentTexture(heightsTexture, index: Slot.heights)
+            pass.setVertexTexture(light, index: Slot.light)
+            pass.setFragmentTexture(light, index: Slot.light)
+            pass.setFragmentTexture(tracks, index: Slot.tracks)
+            pass.setFragmentTexture(map, index: Slot.map)
+            pass.setFragmentTexture(look, index: Slot.look)
+            pass.setFragmentTexture(detail, index: Slot.detail)
+            pass.setFragmentTexture(pickedMask, index: Slot.picked)
+        }
+        if let alpine {
+            alpine.draw(pass, f, terrain: bindLand)
+        } else if let gridIndices {
+            pass.setRenderPipelineState(terrainPipeline)
+            bindLand(pass)
+            pass.drawIndexedPrimitives(
+                type: .triangle, indexCount: (n - 1) * (n - 1) * 6, indexType: .uint32, indexBuffer: gridIndices, indexBufferOffset: 0
+            )
+        }
         // The realistic map's sky, on the far plane: only where the land left the depth clear.
         if realistic {
             pass.setRenderPipelineState(skyPipeline)
@@ -451,7 +490,7 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         modelU.viewPxY = Float(points.height)
         pass.setRenderPipelineState(modelPipeline)
         // Trees and houses, then the lifts that stand still: those in view.
-        let camera = View(f.viewProj, height: Float(h))
+        let camera = View(f.viewProj, height: Float(h), points: Float(points.height))
         for layer in layers where layer.sizing == .prop {
             drawLayer(pass, layer.near, layer.far, layer.instances, f.propUnit, camera, &modelU)
         }
@@ -549,19 +588,25 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         let count = Self.shadowStrips
         let all = lightSun.contains { $0.x.isNaN || simd_dot($0, sun) < Self.sunJump }
         let strips = all ? Array(0..<count) : (0..<count).map { (nextStrip + $0) % count }.first { lightSun[$0] != sun }.map { [$0] } ?? []
+        shaded = !strips.isEmpty
         guard let last = strips.last else { return }
         let descriptor = Self.pass(light, clear: MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))
         if !all { descriptor.colorAttachments[0].loadAction = .load }
         guard let pass = commands.makeRenderCommandEncoder(descriptor: descriptor) else { return }
-        pass.setRenderPipelineState(shadowPipeline)
-        var u = GeneratedShaders.Shadow.ShadowParams()
-        u.sunDir = sun
-        u.spacing = spacing
-        u.lightSize = Float(light.width)
-        u.top = topHeight
-        u.n = UInt32(n)
-        u.setFragment(pass, GeneratedShaders.Shadow.Slot.shadow)
-        pass.setFragmentTexture(heightsTexture, index: GeneratedShaders.Shadow.Slot.heights)
+        if let alpine {
+            pass.setRenderPipelineState(alpine.shadowPipeline)
+            alpine.setShadow(pass, sun: sun, heights: heightsTexture, n: n, spacing: spacing, size: light.width)
+        } else {
+            pass.setRenderPipelineState(shadowPipeline)
+            var u = GeneratedShaders.Shadow.ShadowParams()
+            u.sunDir = sun
+            u.spacing = spacing
+            u.lightSize = Float(light.width)
+            u.top = topHeight
+            u.n = UInt32(n)
+            u.setFragment(pass, GeneratedShaders.Shadow.Slot.shadow)
+            pass.setFragmentTexture(heightsTexture, index: GeneratedShaders.Shadow.Slot.heights)
+        }
         if !all {
             let size = light.height
             let (from, to) = (size * last / count, size * (last + 1) / count)
@@ -580,9 +625,11 @@ final class DayRenderer: NSObject, MTKViewDelegate {
         var planes: [SIMD4<Float>] = []
         let focal: Float
         let farBelow: Float
+        /// Under this many of the picture's pixels a model isn't worth drawing (meshes.ts LEAST_PX).
+        let leastBelow: Float
 
         /// `m` column-major, for OpenGL's clip space; `height` the picture's, in pixels.
-        init(_ m: [Float], height: Float) {
+        init(_ m: [Float], height: Float, points: Float) {
             self.m = m
             for k in 0..<6 {
                 let (row, sign): (Int, Float) = (k / 2, k % 2 == 0 ? 1 : -1)
@@ -591,6 +638,7 @@ final class DayRenderer: NSObject, MTKViewDelegate {
             // A sphere's radius on screen, in pixels, is its radius times `focal` over its depth (w).
             focal = simd_length(SIMD3(m[1], m[5], m[9])) * height / 2
             farBelow = Float(Look.Lift3d.farBelowPx) * height / Float(Look.wideViewPx)
+            leastBelow = 0.6 * height / points
         }
     }
 
@@ -605,6 +653,9 @@ final class DayRenderer: NSObject, MTKViewDelegate {
             let radius = (near.radius + near.stretch * abs(instances[o + 5]) + near.outward * grow) * instances[o + 6] * unit
             guard view.planes.allSatisfy({ simd_dot($0, at) >= -radius * simd_length(SIMD3($0.x, $0.y, $0.z)) }) else { continue }
             let w = m[3] * at.x + m[7] * at.y + m[11] * at.z + m[15]
+            // On the alpine map, seen from low down over a whole valley, nothing too small to see; a status ball
+            // (models.wgsl) keeps its size on screen.
+            if alpine != nil, w > 0, instances[o + 7] < 9.5, radius * view.focal < view.leastBelow * w { continue }
             let chosen = instances[o..<(o + Self.instanceFloats)]
             if w > 0 && radius * view.focal < view.farBelow * w { farOut += chosen } else { nearOut += chosen }
         }
@@ -682,16 +733,21 @@ final class DayRenderer: NSObject, MTKViewDelegate {
     }
 
     private func makeTargets(_ w: Int, _ h: Int) {
-        func texture(_ format: MTLPixelFormat, samples: Int, usage: MTLTextureUsage) -> MTLTexture? {
+        func texture(_ format: MTLPixelFormat, samples: Int, usage: MTLTextureUsage, kept: Bool = true) -> MTLTexture? {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: false)
             d.textureType = samples > 1 ? .type2DMultisample : .type2D
             d.sampleCount = samples
             d.usage = usage
-            d.storageMode = .private
+            #if targetEnvironment(simulator)
+                d.storageMode = .private
+            #else
+                // The whole frame is one pass, so its samples and depth never leave the GPU's tiles.
+                d.storageMode = kept ? .private : .memoryless
+            #endif
             return device.makeTexture(descriptor: d)
         }
-        msaa = texture(Self.colorFormat, samples: Self.samples, usage: .renderTarget)
-        depth = texture(.depth32Float, samples: Self.samples, usage: .renderTarget)
+        msaa = texture(Self.colorFormat, samples: Self.samples, usage: .renderTarget, kept: false)
+        depth = texture(.depth32Float, samples: Self.samples, usage: .renderTarget, kept: false)
         resolved = fantasy || realistic ? texture(Self.colorFormat, samples: 1, usage: [.renderTarget, .shaderRead]) : nil
     }
 

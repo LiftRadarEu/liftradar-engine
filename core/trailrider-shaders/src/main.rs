@@ -47,6 +47,8 @@ const ONE: &[Variant] = &[Variant { suffix: "", overrides: &[] }];
 const PROGRAMS: &[Program] = &[
     Program { name: "shadow", file: "shadow.wgsl", variants: ONE, target: Target::Texture },
     Program { name: "terrain", file: "terrain.wgsl", variants: ONE, target: Target::Screen },
+    Program { name: "alpine", file: "alpine.wgsl", variants: ONE, target: Target::Screen },
+    Program { name: "alpineShadow", file: "alpine_shadow.wgsl", variants: ONE, target: Target::Texture },
     Program { name: "groove", file: "groove.wgsl", variants: ONE, target: Target::Texture },
     Program { name: "lines", file: "lines.wgsl", variants: ONE, target: Target::Screen },
     Program { name: "models", file: "models.wgsl", variants: ONE, target: Target::Screen },
@@ -58,6 +60,7 @@ const PROGRAMS: &[Program] = &[
 const SAMPLERS: &[(&str, bool, bool, bool)] = &[
     ("linearClamp", true, false, false),
     ("nearestClamp", false, false, false),
+    ("smoothClamp", true, false, true),
     ("linearRepeat", true, true, false),
     ("linearRepeatMip", true, true, true),
 ];
@@ -71,7 +74,7 @@ fn main() {
     let mut swift = Out::new(format!("// {HEADER}\n\nimport simd\n\nenum GeneratedShaders {{\n"));
     let mut kotlin = Out::new(format!("// {HEADER}\n\npackage eu.liftradar.trailrider.engine\n\nobject GeneratedShaders {{\n"));
     let mut ts = Out::new(format!(
-        "// {HEADER}\n\n/** A resource of a program's bind group (group 0). */\nexport interface ShaderBinding {{\n  binding: number;\n  name: string;\n  kind: 'uniform' | 'texture' | 'unfilterable' | 'sampler';\n}}\n\n"
+        "// {HEADER}\n\n/** A resource of a program's bind group: group 0, or its own over another program's (alpine's over terrain's). */\nexport interface ShaderBinding {{\n  binding: number;\n  name: string;\n  kind: 'uniform' | 'texture' | 'unfilterable' | 'sampler';\n}}\n\n"
     ));
     for program in PROGRAMS {
         let source = expand(&shaders, program.file, &mut BTreeSet::new());
@@ -208,6 +211,12 @@ fn write_program(program: &Program, source: &str, module: &Module, swift: &mut O
     let info = validate(module, program.file, source);
     let res = resources(module)?;
     let ty = pascal(program.name);
+    // A program that extends another's (alpine, terrain's) keeps that one's bind group as group 0, with its own as
+    // group 1: only its own are written for the web and get a writer, the rest are the other program's.
+    let own = res.iter().map(|r| r.binding.group).max().unwrap_or(0);
+    if own > 1 {
+        return Err("two bind groups at most".to_string());
+    }
 
     // The web: the WGSL itself, its overrides set by the pipeline, and its bind group's layout (every
     // resource, so one bind group serves each entry point; a texture never sampled is unfilterable).
@@ -223,8 +232,8 @@ fn write_program(program: &Program, source: &str, module: &Module, swift: &mut O
                 Kind::Sampler => "'sampler'",
             },
         );
-        if r.binding.group != 0 {
-            return Err(format!("`{}`: one bind group, group 0", r.name));
+        if r.binding.group != own {
+            continue;
         }
         writeln!(layout, "  {{ binding: {slot}, name: '{}', kind: {kind} }},", r.name).ok();
     }
@@ -336,7 +345,8 @@ fn write_program(program: &Program, source: &str, module: &Module, swift: &mut O
     // The uniform structs' writers.
     let mut done = BTreeSet::new();
     for r in &res {
-        if let Kind::Uniform(t) = r.kind
+        if r.binding.group == own
+            && let Kind::Uniform(t) = r.kind
             && done.insert(t)
         {
             uniform_writers(module, t, swift, kotlin, ts)?;
