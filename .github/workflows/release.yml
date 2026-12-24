@@ -47,10 +47,11 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.bindgen.outputs.version }},cargo-ndk
 
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
+      # The runner's own JDK, so a release doesn't wait on a download of one.
+      - name: Java
+        run: |
+          test -x "$JAVA_HOME_21_arm64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - name: Android NDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
 
