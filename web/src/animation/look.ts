@@ -70,6 +70,11 @@ export type Look = {
       outline: number;
       fastKmh: number;
     };
+    /**
+     * A ski day's stands of trees (terrain_look.rs): the snow under them tinted `tint` where their density passes `from`
+     * to `to`; and hollows and valley floors, open to less of the sky than `hollowFrom` to `hollowTo`, shaded `hollow`.
+     */
+    forest: { from: number; to: number; tint: Rgb; hollow: Rgb; hollowFrom: number; hollowTo: number };
     /** A ride's street map, from `shade` to `lit` times its color across the light's bands. */
     street: { shade: number; lit: number };
     /** Water on the street map, from the shore out (pixels of the map), and the glints drifting on it. */
@@ -189,6 +194,8 @@ export type Look = {
     sizePx: number;
     /** Kept this far from your runs and lifts. */
     clearancePx: number;
+    /** On the cartoon and fantasy maps each makes forest of the ground this far round it. */
+    floorPx: number;
   };
 
   /**

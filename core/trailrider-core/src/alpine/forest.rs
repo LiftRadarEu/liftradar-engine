@@ -48,6 +48,11 @@ impl Painted {
         (size > 0 && bits.len() == (size * size).div_ceil(8)).then_some(Painted { size, bits })
     }
 
+    /// Pixels a side.
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
     fn set(&mut self, x: usize, y: usize) {
         let i = y * self.size + x;
         self.bits[i >> 3] |= 1 << (i & 7);
@@ -146,7 +151,7 @@ impl Kept {
         Some(at(x)? * self.across + at(z)?)
     }
 
-    fn holds(&self, x: f64, z: f64) -> bool {
+    pub(super) fn holds(&self, x: f64, z: f64) -> bool {
         self.cell(x, z).is_some_and(|i| self.clear[i])
             || self.painted.as_ref().is_some_and(|p| {
                 let at = |v: f64| (((v + self.half_m) / (2.0 * self.half_m) * p.size as f64).floor().max(0.0) as usize).min(p.size - 1);
@@ -169,6 +174,8 @@ pub struct Forest {
     pub plots: Vec<Plot>,
     /// The height the trees' y are over.
     pub base: f64,
+    /// How many times larger than planted the trees are drawn: over a ski day, beside its rider, 1 over a resort.
+    pub scale: f64,
     half_m: f64,
     near: Arc<Square>,
     kept: Kept,
@@ -183,8 +190,13 @@ pub struct Forest {
 
 impl Forest {
     pub fn grow(land: &AlpineLand, kept: Kept) -> Forest {
+        Forest::grow_scaled(land, kept, 1.0)
+    }
+
+    /// `grow`, its trees drawn `scale` times as large; `land`'s tier has them as much further apart.
+    pub fn grow_scaled(land: &AlpineLand, kept: Kept, scale: f64) -> Forest {
         let half_m = land.half_m;
-        let per = (PLOT_M / land.tier.tree_step_m).floor() as usize;
+        let per = ((PLOT_M / land.tier.tree_step_m).floor() as usize).max(1);
         let mut order: Vec<u32> = (0..(per * per) as u32).collect();
         let mut shuffle = Random(1);
         for i in (1..order.len()).rev() {
@@ -193,6 +205,7 @@ impl Forest {
         let mut forest = Forest {
             plots: Vec::new(),
             base: f64::from(land.near.range().0),
+            scale,
             half_m,
             near: Arc::clone(&land.near),
             kept,

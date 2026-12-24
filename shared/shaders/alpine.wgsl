@@ -8,6 +8,7 @@ struct AlpineParams {
   treesM: f32, // trees stand up to here
   hazeM: f32,
   treeBase: f32, // the height the trees' y are over
+  treeScale: f32, // how many times larger than life the trees are: over a ski day, beside its rider; 1 over a resort
   cut: f32, // 1 for the resort's square alone, melting into the sky at its edges; 0 with the mountains round it
 }
 
@@ -70,6 +71,15 @@ fn throughAir(rgb: vec3f, world: vec3f, clear: f32) -> vec3f {
   return mix(mix(rgb, behind * 0.95, air * (1.0 - clear)), behind, rim);
 }
 
+/// The light map, evened out over its texels: each one's shadow ray starts a little further than the next's, which shows as
+/// a comb along a shadow's edge.
+fn sunlightAt(uv: vec2f) -> f32 {
+  let s = 0.8 / vec2f(textureDimensions(light));
+  let a = textureSample(light, linearClamp, uv + vec2f(s.x, s.y * 0.4)).x + textureSample(light, linearClamp, uv - vec2f(s.x, s.y * 0.4)).x;
+  let b = textureSample(light, linearClamp, uv + vec2f(-s.x * 0.4, s.y)).x + textureSample(light, linearClamp, uv - vec2f(-s.x * 0.4, s.y)).x;
+  return (a + b) * 0.25;
+}
+
 struct Surface {
   albedo: vec3f,
   normal: vec3f,
@@ -79,11 +89,12 @@ struct Surface {
 /// The forest as seen from above and afar: crowns catching the sun, dark between them, snow on some.
 fn canopy(world: vec3f, n: vec3f, metresPerPx: f32, blot: f32) -> Surface {
   // Two sizes of crown at angles to each other, so no rows show; each fades out before it's too small to see.
-  let p = vec2f(world.x * 0.83 + world.z * 0.55, world.z * 0.83 - world.x * 0.55) / 5.2;
+  let p = vec2f(world.x * 0.83 + world.z * 0.55, world.z * 0.83 - world.x * 0.55) / (5.2 * alpine.treeScale);
   let fine = detailAt(p).xyz;
-  let clump = detailAt(world.xz / 17.0 + vec2f(5.0, 29.0)).xyz;
-  let seen = 1.0 - smoothstep(1.2, 4.0, metresPerPx);
-  let seenClump = 1.0 - smoothstep(5.0, 16.0, metresPerPx);
+  let clump = detailAt(world.xz / (17.0 * alpine.treeScale) + vec2f(5.0, 29.0)).xyz;
+  let grain = metresPerPx / alpine.treeScale;
+  let seen = 1.0 - smoothstep(1.2, 4.0, grain);
+  let seenClump = 1.0 - smoothstep(5.0, 16.0, grain);
   let crown = smoothstep(0.3, 0.7, fine.x);
   // Stands of older and younger trees, seen from however far.
   let stand = smoothstep(0.25, 0.75, detailAt(world.xz / 130.0 + vec2f(41.0, 7.0)).x);
@@ -122,7 +133,7 @@ fn nearFragment(in: AlpineOut) -> @location(0) vec4f {
   let n = unpacked(textureSample(normals, smoothClamp, onSquare(world.xz, alpine.halfM, textureDimensions(normals))).xy);
   let here = textureSample(cover, smoothClamp, onSquare(world.xz, alpine.halfM, textureDimensions(cover)));
   let mapUv = world.xz / (2.0 * alpine.halfM) + 0.5;
-  let sunlight = textureSample(light, linearClamp, mapUv).x;
+  let sunlight = sunlightAt(mapUv);
   let lk = textureSample(look, linearClamp, uv);
   let metresPerPx = fwidth(world.x) + fwidth(world.z);
   let fbm = detailAt(world.xz / 7.0).x;
@@ -171,13 +182,22 @@ fn nearFragment(in: AlpineOut) -> @location(0) vec4f {
   let snow = REALISTIC_SNOW * blue * (1.0 + piste * 0.04 - (1.0 - piste) * (fbm - 0.5) * 0.06);
   var surface: Surface;
   surface.albedo = mix(mix(snow * wash, accent, line), stone, rock);
-  surface.normal = normalize(n + vec3f(slope.x, 0.0, slope.y));
+  // Your tracks: a groove whose walls bend the ground's normal, its floor packed.
+  let track = textureSample(tracks, linearClamp, mapUv);
+  var across = vec2f(0.0);
+  if (track.y > 0.0) {
+    across = grooveAcross(mapUv) * smoothstep(0.0, 0.5, track.y);
+  }
+  surface.albedo = surface.albedo * mix(1.0, 0.86, smoothstep(SHADING_GROOVE_FLOOR_FROM, SHADING_GROOVE_FLOOR_TO, track.x) * (1.0 - rock));
+  surface.normal = normalize(n + vec3f(slope.x, 0.0, slope.y) + vec3f(across.x, 0.0, across.y) * SHADING_GROOVE_STEEP);
   surface.rough = rock;
 
   // Under the trees that stand, their shade; past them the forest painted.
   let painted = canopy(world, n, metresPerPx, big);
   let paint = wood * smoothstep(0.45, 0.92, away / alpine.treesM);
-  surface.albedo = mix(surface.albedo * (1.0 - wood * 0.6), painted.albedo, paint);
+  // From far enough for a tree to be a few pixels, what's between them is their undersides, not the snow.
+  let between = wood * smoothstep(0.35, 2.5, metresPerPx / alpine.treeScale) * 0.75;
+  surface.albedo = mix(surface.albedo * (1.0 - wood * 0.6), painted.albedo, max(paint, between));
   surface.normal = normalize(mix(surface.normal, painted.normal, paint));
   surface.rough = max(surface.rough, paint);
 
@@ -212,7 +232,7 @@ fn treeVertex(@location(0) at: vec3f, @location(1) outward: vec2f, @location(2) 
   );
   // The furthest shrink away into the painted forest, each at its own distance.
   let far = length(foot - land.eye) / alpine.treesM;
-  let tall = f32(tree.w >> 8u) * 0.15 * (1.0 - rimOf(foot.xz)) * (1.0 - smoothstep(0.5 + seed * 0.38, 0.62 + seed * 0.38, far));
+  let tall = f32(tree.w >> 8u) * 0.15 * alpine.treeScale * (1.0 - rimOf(foot.xz)) * (1.0 - smoothstep(0.5 + seed * 0.38, 0.62 + seed * 0.38, far));
   let c = cos(seed * 40.0);
   let s = sin(seed * 40.0);
   let turned = vec3f(at.x * c - at.z * s, at.y, at.x * s + at.z * c);

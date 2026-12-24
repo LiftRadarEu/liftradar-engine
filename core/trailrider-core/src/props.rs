@@ -8,6 +8,7 @@ use crate::look::look;
 use crate::math::Vec3;
 use crate::math::js_round;
 use crate::ski::Piste;
+use crate::woods::{forest_at, span_of};
 use std::collections::HashMap;
 
 /// How a ski day's pines are spread: how many, up to what height, sizes in pixels (look.json's `pines`).
@@ -18,6 +19,7 @@ pub struct PineLook {
     pub treeline_m: f64,
     pub size_px: f64,
     pub clearance_px: f64,
+    pub floor_px: f64,
 }
 
 /// How a ride's props are spread: a grid `across` cells wide, at most `most` of them, sizes in pixels
@@ -264,12 +266,10 @@ pub fn scatter_props(
     kept
 }
 
-const PINE_SPREAD: f64 = 0.98; // pines stand within this part of the land, clear of its very edge
-const CLUMP_WAVES: [f64; 4] = [0.11, 0.17, 0.09, 0.23]; // the forest's waves, in parts of half the land
-const CLEARING: f64 = 0.1; // where the waves come to less than this is a clearing
-const THINNING_M: f64 = 300.0; // pines thin out to none over this far below the treeline
+const PINE_SPREAD: f64 = 0.9; // pines stand within this part of the land, clear of its edge, which melts into the sky
+const PINE_TRIES: usize = 16; // places tried for each pine wanted
 
-/// Forests on the snow: clumps of pines below the treeline, clear of your runs and lifts (`paths`,
+/// Forests on the snow: pines in the stands woods.rs has, below the treeline, clear of your runs and lifts (`paths`,
 /// the lifts' lines) and the pistes, far ones first.
 pub fn scatter_pines(
     grid: &HeightGrid,
@@ -295,10 +295,11 @@ pub fn scatter_pines(
         block_around(&mut blocked, n, (cell_of(p[0]), cell_of(p[2])), margin);
     }
     let h = |r: usize, c: usize| f64::from(grid.heights[r * n + c]);
+    let span = span_of(&grid.heights);
     let mut random = Random::new();
     let mut pines = Vec::new();
     let mut tries = 0;
-    while tries < look.count * 12 && pines.len() < look.count {
+    while tries < look.count * PINE_TRIES && pines.len() < look.count {
         tries += 1;
         let x = (random.next() * 2.0 - 1.0) * half * PINE_SPREAD;
         let z = (random.next() * 2.0 - 1.0) * half * PINE_SPREAD;
@@ -309,13 +310,8 @@ pub fn scatter_pines(
         let y = h(r, c);
         let across = (h(r, (c + 1).min(n - 1)) - y).abs() / step;
         let down = (h((r + 1).min(n - 1), c) - y).abs() / step;
-        if y > look.treeline_m || across.max(down) > 1.0 {
-            continue;
-        }
-        // Soft waves of forest and clearing, so trees clump, thinning out toward the treeline.
-        let [w0, w1, w2, w3] = CLUMP_WAVES;
-        let clumps = (x / (half * w0) + (z / (half * w1)).sin() * 2.0).sin() + (z / (half * w2) - x / (half * w3)).sin();
-        if clumps < CLEARING || random.next() > (look.treeline_m - y) / THINNING_M {
+        let slope = across.hypot(down);
+        if across.max(down) > 1.0 || random.next() >= forest_at(x, z, y, slope, span) {
             continue;
         }
         pines.push(Prop { foot: [x, y, z], size: look.size_px * (0.75 + random.next() * 0.6), kind: PropKind::Pine });

@@ -189,6 +189,12 @@ const SHADING_GROOVE_WALL_SHADE = vec3(0.7, 0.76, 0.88);
 const SHADING_GROOVE_WALL_STRENGTH = 1.6;
 const SHADING_GROOVE_OUTLINE = 1.5;
 const SHADING_GROOVE_FAST_KMH = 60.0;
+const SHADING_FOREST_FROM = 0.3;
+const SHADING_FOREST_TO = 0.38;
+const SHADING_FOREST_TINT = vec3(0.72, 0.85, 0.89);
+const SHADING_FOREST_HOLLOW = vec3(0.8, 0.86, 0.96);
+const SHADING_FOREST_HOLLOW_FROM = 0.85;
+const SHADING_FOREST_HOLLOW_TO = 0.5;
 const SHADING_STREET_SHADE = 0.72;
 const SHADING_STREET_LIT = 1.06;
 const SHADING_WATER_SHALLOWS = vec3(0.56, 0.86, 0.87);
@@ -264,10 +270,11 @@ const PISTES_BLACK = vec3(0.6627450980392157, 0.6784313725490196, 0.729411764705
 const PISTES_ORANGE = vec3(1.0, 0.8509803921568627, 0.6588235294117647);
 const PISTES_EDGE = 0.9;
 const PISTES_SHARED_EDGE = 0.9;
-const PINES_COUNT = 800.0;
+const PINES_COUNT = 1500.0;
 const PINES_TREELINE_M = 1900.0;
 const PINES_SIZE_PX = 12.0;
 const PINES_CLEARANCE_PX = 10.0;
+const PINES_FLOOR_PX = 40.0;
 const FANTASY_MAP_PAPER = vec3(0.9529411764705882, 0.9058823529411765, 0.788235294117647);
 const FANTASY_MAP_PAPER_STAIN = vec3(0.8627450980392157, 0.7686274509803922, 0.592156862745098);
 const FANTASY_MAP_LOWLAND = vec3(0.8509803921568627, 0.8235294117647058, 0.611764705882353);
@@ -575,6 +582,55 @@ fn pisteMaskAt(uv: vec2f) -> f32 {
   return smoothstep(0.04, 0.15, 1.0 - min(min(c.x, c.y), c.z));
 }
 
+/// Where to read a texture once for a pair of its texels, along both axes, so that two such readings give a cubic
+/// B-spline's value (\`x\`: before, \`y\`: after, \`z\`: the share of the after) - \`f\` is how far between texels it is.
+fn splineValue(f: f32) -> vec3f {
+  let g = 1.0 - f;
+  let w0 = g * g * g / 6.0;
+  let w1 = (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let after = 1.0 - w0 - w1;
+  return vec3f(w1 / (w0 + w1) - 1.0, w3 / after + 1.0, after);
+}
+
+/// The same for the spline's slope (\`z\`: what the after less the before is multiplied by).
+fn splineSlope(f: f32) -> vec3f {
+  let share = 0.5 + f - f * f;
+  return vec3f(f * (2.0 - 1.5 * f) / share - 1.0, 0.5 * f * f / share + 1.0, share);
+}
+
+/// Your tracks read smoothly, where they are drawn with a sharp edge of their own (see grooveAcross).
+fn trackAt(uv: vec2f) -> vec4f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let x = splineValue(f.x);
+  let y = splineValue(f.y);
+  let north = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.x) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.x) * texel, 0.0), x.z);
+  let south = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.y) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.y) * texel, 0.0), x.z);
+  return mix(north, south, y.z);
+}
+
+/// Your tracks' groove across the land: how its depth changes east and south over two track steps, which tilts the
+/// normal. The slope of a smooth surface through the texels: a track is only a few of them wide, and would come out in
+/// steps when it runs at an angle. Read at level 0 (the tracks have no mipmaps), so it may be read in a branch.
+fn grooveAcross(uv: vec2f) -> vec2f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let vx = splineValue(f.x);
+  let vy = splineValue(f.y);
+  let sx = splineSlope(f.x);
+  let sy = splineSlope(f.y);
+  let north = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.x) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.x) * texel, 0.0).x;
+  let south = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.y) * texel, 0.0).x;
+  let west = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.x) * texel, 0.0).x;
+  let east = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.x) * texel, 0.0).x;
+  return vec2f(mix(north, south, vy.z) * sx.z, mix(west, east, vx.z) * sy.z) * 2.4;
+}
+
 const SKY = SHADING_SKY;
 const FANTASY_SKY = FANTASY_MAP_SKY;
 const PAPER_SHADE = FANTASY_MAP_SHADE / FANTASY_MAP_PAPER; // what paper turns to in shadow, as a tint
@@ -627,16 +683,6 @@ fn ridgeInk(n: vec3f, world: vec3f) -> f32 {
   return 1.0 - smoothstep(SHADING_RIDGE_INK_FACING_FROM, SHADING_RIDGE_INK_FACING_TO, facing);
 }
 
-/// Your tracks' groove across the land: how its depth changes east and south, which tilts the normal.
-/// Read at level 0 (the tracks have no mipmaps), so it may be read in a branch.
-fn grooveAcross(uv: vec2f) -> vec2f {
-  let s = land.trackStep;
-  return vec2f(
-    textureSampleLevel(tracks, linearClamp, uv + vec2f(s, 0.0), 0.0).x - textureSampleLevel(tracks, linearClamp, uv - vec2f(s, 0.0), 0.0).x,
-    textureSampleLevel(tracks, linearClamp, uv + vec2f(0.0, s), 0.0).x - textureSampleLevel(tracks, linearClamp, uv - vec2f(0.0, s), 0.0).x,
-  );
-}
-
 fn hash2(p: vec2f) -> f32 {
   return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
 }
@@ -678,6 +724,16 @@ fn inked(rgb: vec3f, world: vec3f, l: f32, strength: f32) -> vec3f {
 
 // ---------- The cartoon map ----------
 
+/// The ground's colour with the \`shade\` hollows and valley floors stand in, being open to less of the sky (\`look\`).
+fn hollowed(rgb: vec3f, shade: vec3f, open: f32) -> vec3f {
+  return rgb * mix(vec3f(1.0), shade, 1.0 - smoothstep(SHADING_FOREST_HOLLOW_TO, SHADING_FOREST_HOLLOW_FROM, open));
+}
+
+/// How much of the ground here is a stand of trees' floor, 0 to 1, with an edge as a drawing's.
+fn standAt(density: f32) -> f32 {
+  return smoothstep(SHADING_FOREST_FROM, SHADING_FOREST_TO, density);
+}
+
 @fragment
 fn toonFragment(in: LandOut) -> @location(0) vec4f {
   let n = normalize(in.normal);
@@ -693,7 +749,9 @@ fn toonFragment(in: LandOut) -> @location(0) vec4f {
   let l = bands(max(dot(n, land.sunDir), 0.0) * sunlight);
   // The pistes tint the snow, light and shade and all (pistes.ts; white where there are none).
   let piste = textureSample(map, linearClamp, uv).xyz;
-  let snow = mix(SHADING_SNOW_SHADE, vec3f(1.0, 1.0, 1.0) * land.sunColor, l) * piste;
+  let lk = textureSample(look, linearClamp, uv);
+  let ground = mix(SHADING_SNOW_SHADE, vec3f(1.0, 1.0, 1.0) * land.sunColor, l) * piste;
+  let snow = hollowed(ground * mix(vec3f(1.0), SHADING_FOREST_TINT, standAt(lk.w)), SHADING_FOREST_HOLLOW, lk.x);
   let rock = mix(SHADING_ROCK_SHADE, SHADING_ROCK_LIT * land.sunColor, l);
   let bare = smoothstep(SHADING_ROCK_STEEP_FROM, SHADING_ROCK_STEEP_TO, n.y);
   // Its floor packed snow, a little greyer the faster you went, and the wall in shade a soft
@@ -705,7 +763,7 @@ fn toonFragment(in: LandOut) -> @location(0) vec4f {
   );
   let shaded = mix(floorColor, floorColor * SHADING_GROOVE_WALL_SHADE, clamp(-wall * SHADING_GROOVE_WALL_STRENGTH, 0.0, 1.0));
   let rgb = mix(mix(shaded, rock, bare), SHADING_RIDGE_INK_COLOR, ridgeInk(n, world) * SHADING_RIDGE_INK_STRENGTH);
-  return vec4f(fogged(rgb, world, SKY), 1.0);
+  return vec4f(hazed(fogged(rgb, world, SKY), uv, SKY), 1.0);
 }
 
 // The street map, with just enough light and shade on it to feel the land.
@@ -743,7 +801,7 @@ fn fantasySnowFragment(in: LandOut) -> @location(0) vec4f {
   let world = in.world;
   let uv = terrainUv(world);
   let sunlight = textureSample(light, linearClamp, uv).x;
-  let track = textureSample(tracks, linearClamp, uv);
+  let track = trackAt(uv);
   let l = bands(max(dot(n, land.sunDir), 0.0) * sunlight);
   let paper = parchment(world);
   let below = 1.0 - smoothstep(PINES_TREELINE_M - 700.0, PINES_TREELINE_M - 100.0, world.y);
@@ -751,7 +809,12 @@ fn fantasySnowFragment(in: LandOut) -> @location(0) vec4f {
   let bare = smoothstep(SHADING_ROCK_STEEP_FROM, SHADING_ROCK_STEEP_TO, n.y);
   // The pistes as a wash of colour on the page, paler than on the cartoon map.
   let piste = textureSample(map, linearClamp, uv).xyz;
-  let washed = ground * mix(vec3f(1.0, 1.0, 1.0), piste, 0.6);
+  // Its woods in olive, ringed with ink as an engraver draws them.
+  let lk = textureSample(look, linearClamp, uv);
+  let stand = standAt(lk.w);
+  let ring = (1.0 - abs(stand * 2.0 - 1.0)) * (1.0 - bare) * 0.4;
+  let wooded = mix(mix(ground, FANTASY_MAP_FOREST * paper, stand * 0.75), FANTASY_MAP_INK, ring);
+  let washed = hollowed(wooded, mix(vec3f(1.0), PAPER_SHADE, 0.5), lk.x) * mix(vec3f(1.0, 1.0, 1.0), piste, 0.6);
   let drawn = inked(mix(washed, FANTASY_MAP_ROCK, bare * 0.85), world, l, 1.0);
   // Your tracks drawn on the page in ink and filled in the map's red, deeper the faster you went.
   let outlined = mix(drawn, FANTASY_MAP_INK, smoothstep(0.35, 0.55, track.y) * 0.9);
@@ -889,7 +952,7 @@ fn realSnowFragment(in: LandOut) -> @location(0) vec4f {
   // The groove of your tracks bends the ground's normal too, where a track's outline reaches.
   var across = vec2f(0.0);
   if (track.y > 0.0) {
-    across = grooveAcross(uv);
+    across = grooveAcross(uv) * smoothstep(0.0, 0.5, track.y);
   }
   let nn = normalize(n + vec3f(slope.x, 0.0, slope.y) * bump + vec3f(across.x, 0.0, across.y) * SHADING_GROOVE_STEEP);
 
@@ -1131,6 +1194,12 @@ const SHADING_GROOVE_WALL_SHADE = vec3(0.7, 0.76, 0.88);
 const SHADING_GROOVE_WALL_STRENGTH = 1.6;
 const SHADING_GROOVE_OUTLINE = 1.5;
 const SHADING_GROOVE_FAST_KMH = 60.0;
+const SHADING_FOREST_FROM = 0.3;
+const SHADING_FOREST_TO = 0.38;
+const SHADING_FOREST_TINT = vec3(0.72, 0.85, 0.89);
+const SHADING_FOREST_HOLLOW = vec3(0.8, 0.86, 0.96);
+const SHADING_FOREST_HOLLOW_FROM = 0.85;
+const SHADING_FOREST_HOLLOW_TO = 0.5;
 const SHADING_STREET_SHADE = 0.72;
 const SHADING_STREET_LIT = 1.06;
 const SHADING_WATER_SHALLOWS = vec3(0.56, 0.86, 0.87);
@@ -1206,10 +1275,11 @@ const PISTES_BLACK = vec3(0.6627450980392157, 0.6784313725490196, 0.729411764705
 const PISTES_ORANGE = vec3(1.0, 0.8509803921568627, 0.6588235294117647);
 const PISTES_EDGE = 0.9;
 const PISTES_SHARED_EDGE = 0.9;
-const PINES_COUNT = 800.0;
+const PINES_COUNT = 1500.0;
 const PINES_TREELINE_M = 1900.0;
 const PINES_SIZE_PX = 12.0;
 const PINES_CLEARANCE_PX = 10.0;
+const PINES_FLOOR_PX = 40.0;
 const FANTASY_MAP_PAPER = vec3(0.9529411764705882, 0.9058823529411765, 0.788235294117647);
 const FANTASY_MAP_PAPER_STAIN = vec3(0.8627450980392157, 0.7686274509803922, 0.592156862745098);
 const FANTASY_MAP_LOWLAND = vec3(0.8509803921568627, 0.8235294117647058, 0.611764705882353);
@@ -1517,11 +1587,61 @@ fn pisteMaskAt(uv: vec2f) -> f32 {
   return smoothstep(0.04, 0.15, 1.0 - min(min(c.x, c.y), c.z));
 }
 
+/// Where to read a texture once for a pair of its texels, along both axes, so that two such readings give a cubic
+/// B-spline's value (\`x\`: before, \`y\`: after, \`z\`: the share of the after) - \`f\` is how far between texels it is.
+fn splineValue(f: f32) -> vec3f {
+  let g = 1.0 - f;
+  let w0 = g * g * g / 6.0;
+  let w1 = (3.0 * f * f * f - 6.0 * f * f + 4.0) / 6.0;
+  let w3 = f * f * f / 6.0;
+  let after = 1.0 - w0 - w1;
+  return vec3f(w1 / (w0 + w1) - 1.0, w3 / after + 1.0, after);
+}
+
+/// The same for the spline's slope (\`z\`: what the after less the before is multiplied by).
+fn splineSlope(f: f32) -> vec3f {
+  let share = 0.5 + f - f * f;
+  return vec3f(f * (2.0 - 1.5 * f) / share - 1.0, 0.5 * f * f / share + 1.0, share);
+}
+
+/// Your tracks read smoothly, where they are drawn with a sharp edge of their own (see grooveAcross).
+fn trackAt(uv: vec2f) -> vec4f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let x = splineValue(f.x);
+  let y = splineValue(f.y);
+  let north = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.x) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.x) * texel, 0.0), x.z);
+  let south = mix(textureSampleLevel(tracks, linearClamp, base + vec2f(x.x, y.y) * texel, 0.0), textureSampleLevel(tracks, linearClamp, base + vec2f(x.y, y.y) * texel, 0.0), x.z);
+  return mix(north, south, y.z);
+}
+
+/// Your tracks' groove across the land: how its depth changes east and south over two track steps, which tilts the
+/// normal. The slope of a smooth surface through the texels: a track is only a few of them wide, and would come out in
+/// steps when it runs at an angle. Read at level 0 (the tracks have no mipmaps), so it may be read in a branch.
+fn grooveAcross(uv: vec2f) -> vec2f {
+  let texel = land.trackStep / 1.5;
+  let at = uv / texel - 0.5;
+  let base = (floor(at) + 0.5) * texel;
+  let f = fract(at);
+  let vx = splineValue(f.x);
+  let vy = splineValue(f.y);
+  let sx = splineSlope(f.x);
+  let sy = splineSlope(f.y);
+  let north = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.x) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.x) * texel, 0.0).x;
+  let south = textureSampleLevel(tracks, linearClamp, base + vec2f(sx.y, vy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(sx.x, vy.y) * texel, 0.0).x;
+  let west = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.x, sy.x) * texel, 0.0).x;
+  let east = textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.y) * texel, 0.0).x - textureSampleLevel(tracks, linearClamp, base + vec2f(vx.y, sy.x) * texel, 0.0).x;
+  return vec2f(mix(north, south, vy.z) * sx.z, mix(west, east, vx.z) * sy.z) * 2.4;
+}
+
 struct AlpineParams {
   halfM: f32, // half the land's side
   treesM: f32, // trees stand up to here
   hazeM: f32,
   treeBase: f32, // the height the trees' y are over
+  treeScale: f32, // how many times larger than life the trees are: over a ski day, beside its rider; 1 over a resort
   cut: f32, // 1 for the resort's square alone, melting into the sky at its edges; 0 with the mountains round it
 }
 
@@ -1584,6 +1704,15 @@ fn throughAir(rgb: vec3f, world: vec3f, clear: f32) -> vec3f {
   return mix(mix(rgb, behind * 0.95, air * (1.0 - clear)), behind, rim);
 }
 
+/// The light map, evened out over its texels: each one's shadow ray starts a little further than the next's, which shows as
+/// a comb along a shadow's edge.
+fn sunlightAt(uv: vec2f) -> f32 {
+  let s = 0.8 / vec2f(textureDimensions(light));
+  let a = textureSample(light, linearClamp, uv + vec2f(s.x, s.y * 0.4)).x + textureSample(light, linearClamp, uv - vec2f(s.x, s.y * 0.4)).x;
+  let b = textureSample(light, linearClamp, uv + vec2f(-s.x * 0.4, s.y)).x + textureSample(light, linearClamp, uv - vec2f(-s.x * 0.4, s.y)).x;
+  return (a + b) * 0.25;
+}
+
 struct Surface {
   albedo: vec3f,
   normal: vec3f,
@@ -1593,11 +1722,12 @@ struct Surface {
 /// The forest as seen from above and afar: crowns catching the sun, dark between them, snow on some.
 fn canopy(world: vec3f, n: vec3f, metresPerPx: f32, blot: f32) -> Surface {
   // Two sizes of crown at angles to each other, so no rows show; each fades out before it's too small to see.
-  let p = vec2f(world.x * 0.83 + world.z * 0.55, world.z * 0.83 - world.x * 0.55) / 5.2;
+  let p = vec2f(world.x * 0.83 + world.z * 0.55, world.z * 0.83 - world.x * 0.55) / (5.2 * alpine.treeScale);
   let fine = detailAt(p).xyz;
-  let clump = detailAt(world.xz / 17.0 + vec2f(5.0, 29.0)).xyz;
-  let seen = 1.0 - smoothstep(1.2, 4.0, metresPerPx);
-  let seenClump = 1.0 - smoothstep(5.0, 16.0, metresPerPx);
+  let clump = detailAt(world.xz / (17.0 * alpine.treeScale) + vec2f(5.0, 29.0)).xyz;
+  let grain = metresPerPx / alpine.treeScale;
+  let seen = 1.0 - smoothstep(1.2, 4.0, grain);
+  let seenClump = 1.0 - smoothstep(5.0, 16.0, grain);
   let crown = smoothstep(0.3, 0.7, fine.x);
   // Stands of older and younger trees, seen from however far.
   let stand = smoothstep(0.25, 0.75, detailAt(world.xz / 130.0 + vec2f(41.0, 7.0)).x);
@@ -1636,7 +1766,7 @@ fn nearFragment(in: AlpineOut) -> @location(0) vec4f {
   let n = unpacked(textureSample(normals, smoothClamp, onSquare(world.xz, alpine.halfM, textureDimensions(normals))).xy);
   let here = textureSample(cover, smoothClamp, onSquare(world.xz, alpine.halfM, textureDimensions(cover)));
   let mapUv = world.xz / (2.0 * alpine.halfM) + 0.5;
-  let sunlight = textureSample(light, linearClamp, mapUv).x;
+  let sunlight = sunlightAt(mapUv);
   let lk = textureSample(look, linearClamp, uv);
   let metresPerPx = fwidth(world.x) + fwidth(world.z);
   let fbm = detailAt(world.xz / 7.0).x;
@@ -1685,13 +1815,22 @@ fn nearFragment(in: AlpineOut) -> @location(0) vec4f {
   let snow = REALISTIC_SNOW * blue * (1.0 + piste * 0.04 - (1.0 - piste) * (fbm - 0.5) * 0.06);
   var surface: Surface;
   surface.albedo = mix(mix(snow * wash, accent, line), stone, rock);
-  surface.normal = normalize(n + vec3f(slope.x, 0.0, slope.y));
+  // Your tracks: a groove whose walls bend the ground's normal, its floor packed.
+  let track = textureSample(tracks, linearClamp, mapUv);
+  var across = vec2f(0.0);
+  if (track.y > 0.0) {
+    across = grooveAcross(mapUv) * smoothstep(0.0, 0.5, track.y);
+  }
+  surface.albedo = surface.albedo * mix(1.0, 0.86, smoothstep(SHADING_GROOVE_FLOOR_FROM, SHADING_GROOVE_FLOOR_TO, track.x) * (1.0 - rock));
+  surface.normal = normalize(n + vec3f(slope.x, 0.0, slope.y) + vec3f(across.x, 0.0, across.y) * SHADING_GROOVE_STEEP);
   surface.rough = rock;
 
   // Under the trees that stand, their shade; past them the forest painted.
   let painted = canopy(world, n, metresPerPx, big);
   let paint = wood * smoothstep(0.45, 0.92, away / alpine.treesM);
-  surface.albedo = mix(surface.albedo * (1.0 - wood * 0.6), painted.albedo, paint);
+  // From far enough for a tree to be a few pixels, what's between them is their undersides, not the snow.
+  let between = wood * smoothstep(0.35, 2.5, metresPerPx / alpine.treeScale) * 0.75;
+  surface.albedo = mix(surface.albedo * (1.0 - wood * 0.6), painted.albedo, max(paint, between));
   surface.normal = normalize(mix(surface.normal, painted.normal, paint));
   surface.rough = max(surface.rough, paint);
 
@@ -1726,7 +1865,7 @@ fn treeVertex(@location(0) at: vec3f, @location(1) outward: vec2f, @location(2) 
   );
   // The furthest shrink away into the painted forest, each at its own distance.
   let far = length(foot - land.eye) / alpine.treesM;
-  let tall = f32(tree.w >> 8u) * 0.15 * (1.0 - rimOf(foot.xz)) * (1.0 - smoothstep(0.5 + seed * 0.38, 0.62 + seed * 0.38, far));
+  let tall = f32(tree.w >> 8u) * 0.15 * alpine.treeScale * (1.0 - rimOf(foot.xz)) * (1.0 - smoothstep(0.5 + seed * 0.38, 0.62 + seed * 0.38, far));
   let c = cos(seed * 40.0);
   let s = sin(seed * 40.0);
   let turned = vec3f(at.x * c - at.z * s, at.y, at.x * s + at.z * c);
@@ -1758,7 +1897,7 @@ fn treeFragment(in: TreeOut) -> @location(0) vec4f {
 
 /** `AlpineParams` as the shaders read it. */
 export class AlpineParams {
-  readonly data = new ArrayBuffer(20);
+  readonly data = new ArrayBuffer(24);
   private readonly f = new Float32Array(this.data);
   set halfM(v: number) {
     this.f[0] = v;
@@ -1772,8 +1911,11 @@ export class AlpineParams {
   set treeBase(v: number) {
     this.f[3] = v;
   }
-  set cut(v: number) {
+  set treeScale(v: number) {
     this.f[4] = v;
+  }
+  set cut(v: number) {
+    this.f[5] = v;
   }
 }
 
@@ -1930,6 +2072,12 @@ const SHADING_GROOVE_WALL_SHADE = vec3(0.7, 0.76, 0.88);
 const SHADING_GROOVE_WALL_STRENGTH = 1.6;
 const SHADING_GROOVE_OUTLINE = 1.5;
 const SHADING_GROOVE_FAST_KMH = 60.0;
+const SHADING_FOREST_FROM = 0.3;
+const SHADING_FOREST_TO = 0.38;
+const SHADING_FOREST_TINT = vec3(0.72, 0.85, 0.89);
+const SHADING_FOREST_HOLLOW = vec3(0.8, 0.86, 0.96);
+const SHADING_FOREST_HOLLOW_FROM = 0.85;
+const SHADING_FOREST_HOLLOW_TO = 0.5;
 const SHADING_STREET_SHADE = 0.72;
 const SHADING_STREET_LIT = 1.06;
 const SHADING_WATER_SHALLOWS = vec3(0.56, 0.86, 0.87);
@@ -2005,10 +2153,11 @@ const PISTES_BLACK = vec3(0.6627450980392157, 0.6784313725490196, 0.729411764705
 const PISTES_ORANGE = vec3(1.0, 0.8509803921568627, 0.6588235294117647);
 const PISTES_EDGE = 0.9;
 const PISTES_SHARED_EDGE = 0.9;
-const PINES_COUNT = 800.0;
+const PINES_COUNT = 1500.0;
 const PINES_TREELINE_M = 1900.0;
 const PINES_SIZE_PX = 12.0;
 const PINES_CLEARANCE_PX = 10.0;
+const PINES_FLOOR_PX = 40.0;
 const FANTASY_MAP_PAPER = vec3(0.9529411764705882, 0.9058823529411765, 0.788235294117647);
 const FANTASY_MAP_PAPER_STAIN = vec3(0.8627450980392157, 0.7686274509803922, 0.592156862745098);
 const FANTASY_MAP_LOWLAND = vec3(0.8509803921568627, 0.8235294117647058, 0.611764705882353);
@@ -2258,8 +2407,11 @@ fn grooveVertex(@builtin(vertex_index) v: u32, @builtin(instance_index) inst: u3
 fn grooveFragment(in: GrooveOut) -> @location(0) vec4f {
   let halfM = groove.halfM;
   let dist = length(vec2f(in.local.x - clamp(in.local.x, 0.0, in.length), in.local.y));
-  let g = smoothstep(halfM, halfM * 0.7, dist);
-  let outline = smoothstep(halfM * SHADING_GROOVE_OUTLINE, halfM * (SHADING_GROOVE_OUTLINE - 0.25), dist);
+  // Its edges a texel and a half wide at least: over a wide day a track is only a few across, and would come out in steps.
+  let texel = fwidth(in.local.x) + fwidth(in.local.y);
+  let soft = max(halfM * 0.3, min(texel, halfM * 0.8));
+  let g = smoothstep(halfM, halfM - soft, dist);
+  let outline = smoothstep(halfM * SHADING_GROOVE_OUTLINE, halfM * SHADING_GROOVE_OUTLINE - max(halfM * 0.25, soft * 0.6), dist);
   // The speed over the outline's whole width, so the groove inside reads it whole.
   return vec4f(g, outline, 0.0, outline * in.speed);
 }
@@ -2594,6 +2746,12 @@ const SHADING_GROOVE_WALL_SHADE = vec3(0.7, 0.76, 0.88);
 const SHADING_GROOVE_WALL_STRENGTH = 1.6;
 const SHADING_GROOVE_OUTLINE = 1.5;
 const SHADING_GROOVE_FAST_KMH = 60.0;
+const SHADING_FOREST_FROM = 0.3;
+const SHADING_FOREST_TO = 0.38;
+const SHADING_FOREST_TINT = vec3(0.72, 0.85, 0.89);
+const SHADING_FOREST_HOLLOW = vec3(0.8, 0.86, 0.96);
+const SHADING_FOREST_HOLLOW_FROM = 0.85;
+const SHADING_FOREST_HOLLOW_TO = 0.5;
 const SHADING_STREET_SHADE = 0.72;
 const SHADING_STREET_LIT = 1.06;
 const SHADING_WATER_SHALLOWS = vec3(0.56, 0.86, 0.87);
@@ -2669,10 +2827,11 @@ const PISTES_BLACK = vec3(0.6627450980392157, 0.6784313725490196, 0.729411764705
 const PISTES_ORANGE = vec3(1.0, 0.8509803921568627, 0.6588235294117647);
 const PISTES_EDGE = 0.9;
 const PISTES_SHARED_EDGE = 0.9;
-const PINES_COUNT = 800.0;
+const PINES_COUNT = 1500.0;
 const PINES_TREELINE_M = 1900.0;
 const PINES_SIZE_PX = 12.0;
 const PINES_CLEARANCE_PX = 10.0;
+const PINES_FLOOR_PX = 40.0;
 const FANTASY_MAP_PAPER = vec3(0.9529411764705882, 0.9058823529411765, 0.788235294117647);
 const FANTASY_MAP_PAPER_STAIN = vec3(0.8627450980392157, 0.7686274509803922, 0.592156862745098);
 const FANTASY_MAP_LOWLAND = vec3(0.8509803921568627, 0.8235294117647058, 0.611764705882353);

@@ -117,6 +117,10 @@ pub struct AlpineInfo {
     pub top: f32,
     /// The height the trees' y are over.
     pub tree_base: f32,
+    /// How many times larger than planted the trees are drawn.
+    pub tree_scale: f32,
+    /// All its trees seen are to be planted in the first frame: a day's, which are few.
+    pub at_once: bool,
     /// Texels a side of the light map.
     pub light_px: u32,
     /// Pixels a density-independent pixel to draw at, at most.
@@ -153,6 +157,7 @@ pub struct AlpineMap {
     land: AlpineLand,
     forest: Forest,
     view: LandView,
+    at_once: bool,
 }
 
 /// A side of the light map, at most.
@@ -162,7 +167,12 @@ impl AlpineMap {
     /// The forest grown clear round `points` (x, z: the lifts' ways, the houses) and of what's `painted` on the snow.
     pub(crate) fn new(land: AlpineLand, points: impl IntoIterator<Item = [f64; 2]>, painted: Option<Painted>) -> AlpineMap {
         let forest = Forest::grow(&land, Kept::new(land.half_m, points, painted));
-        AlpineMap { view: LandView::new(&land), land, forest }
+        AlpineMap { view: LandView::new(&land), land, forest, at_once: false }
+    }
+
+    /// A ski day's own land with the forest grown on it (trailrider_core::alpine::day).
+    pub(crate) fn of_day(land: AlpineLand, forest: Forest) -> AlpineMap {
+        AlpineMap { view: LandView::new(&land), land, forest, at_once: true }
     }
 }
 
@@ -175,6 +185,8 @@ impl AlpineMap {
             half_m: self.land.half_m as f32,
             top: self.land.near.range().1,
             tree_base: self.forest.base as f32,
+            tree_scale: self.forest.scale as f32,
+            at_once: self.at_once,
             light_px: light_px as u32,
             dpr: self.land.tier.dpr as f32,
         }

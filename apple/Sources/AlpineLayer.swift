@@ -110,6 +110,7 @@ final class AlpineLayer {
         params.halfM = info.halfM
         params.hazeM = Self.hazeM
         params.treeBase = info.treeBase
+        params.treeScale = info.treeScale
         params.cut = 1
     }
 
@@ -168,7 +169,7 @@ final class AlpineLayer {
         for s in seen {
             if plots[s.plot] == nil {
                 // The nearest few a frame; the first always, however slow the phone.
-                if growing || CFAbsoluteTimeGetCurrent() > until {
+                if !info.atOnce, growing || CFAbsoluteTimeGetCurrent() > until {
                     growing = true
                     continue
                 }

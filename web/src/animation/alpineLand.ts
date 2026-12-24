@@ -63,6 +63,8 @@ export type AlpineLand = {
   /** The mountains round it to the horizon; without them the square is a cut-out piece. */
   round: boolean;
   bytes: number;
+  /** Every tree in view planted before a frame is drawn: a day's are few, and a video's frames mustn't grow them. */
+  atOnce?: boolean;
   core: core.AlpineLand;
 };
 
@@ -105,6 +107,35 @@ export async function loadAlpine(base: string, resort: string, quality: AlpineQu
     heights: land.heights(),
     round: land.farHalfM !== undefined,
     bytes,
+    core: land,
+  };
+}
+
+/**
+ * A ski day's land (the core's alpine::day), from its own heights, for its scene's unit `pxM`: its forest grown clear of
+ * its runs (`points`), its lifts (`paths`) and its pistes' picture.
+ */
+export function dayLand(
+  grid: { heights: Float32Array; n: number },
+  halfM: number,
+  pxM: number,
+  quality: AlpineQuality,
+  points: Float32Array,
+  paths: readonly (readonly number[])[],
+  pistes?: ImageData,
+): AlpineLand {
+  const land = core.AlpineLand.ofDay(grid.heights, grid.n, halfM, pxM, quality);
+  land.growDayForest(points, Float64Array.from(paths.flat()), pxM, pistes?.width ?? 0, pistes && paintedBits(pistes));
+  return {
+    quality,
+    tier: JSON.parse(land.tier()) as AlpineTier,
+    halfM,
+    marginM: 0,
+    n: grid.n,
+    heights: grid.heights,
+    round: false,
+    bytes: 0,
+    atOnce: true,
     core: land,
   };
 }

@@ -141,6 +141,8 @@ export interface PlayerOptions {
   props?: PropLook;
   /** Cartoon unless asked. */
   map?: MapStyle;
+  /** How much of the realistic map's forest to draw; a guess for this device unless asked. */
+  quality?: 'high' | 'medium' | 'low';
   /** How close the 30 s / 45 s camera comes (an experiment); unset values keep the planned shots. */
   shot?: ShotTuning;
   onStatus(status: PlayerStatus): void;
@@ -178,6 +180,7 @@ export interface RecorderOptions {
   pace: PlayerPace;
   props?: PropLook;
   map?: MapStyle;
+  quality?: 'high' | 'medium' | 'low';
   shot?: ShotTuning;
   /** The video's size in pixels. */
   width: number;

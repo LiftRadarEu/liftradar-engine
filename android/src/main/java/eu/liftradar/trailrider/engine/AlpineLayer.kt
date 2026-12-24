@@ -68,6 +68,7 @@ internal class AlpineLayer(private val map: AlpineMap) {
         params.halfM = info.halfM
         params.hazeM = HAZE_M
         params.treeBase = info.treeBase
+        params.treeScale = info.treeScale
         params.cut = 1f
         yield(Unit)
 
@@ -172,7 +173,7 @@ internal class AlpineLayer(private val map: AlpineMap) {
             var plot = plots[s.plot]
             if (plot == null) {
                 // The nearest few a frame; the first always, however slow the phone.
-                if (growing || System.nanoTime() > until) {
+                if (!info.atOnce && (growing || System.nanoTime() > until)) {
                     growing = true
                     continue
                 }

@@ -1,7 +1,8 @@
 //! The alpine map (docs/alpine-plan.md): a resort on its real terrain with its real forest, from the pack
 //! tools/alpine/pack.py makes of it. What the web's and the phones' engines share: what each quality loads and draws
-//! (here), reading a pack (`pack`), planting its trees (`forest`), and what of it all a camera sees (`view`).
+//! (here), reading a pack (`pack`), a ski day's land in place of one (`day`), planting its trees (`forest`), and what of it all a camera sees (`view`).
 
+pub mod day;
 pub mod forest;
 pub mod pack;
 pub mod view;

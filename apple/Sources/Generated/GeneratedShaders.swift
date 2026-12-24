@@ -385,6 +385,76 @@ float pisteMaskAt(
     return metal::smoothstep(0.04, 0.15, 1.0 - metal::min(metal::min(c_1.x, c_1.y), c_1.z));
 }
 
+metal::float3 splineValue(
+    float f
+) {
+    float g = 1.0 - f;
+    float w0_ = ((g * g) * g) / 6.0;
+    float w1_ = (((((3.0 * f) * f) * f) - ((6.0 * f) * f)) + 4.0) / 6.0;
+    float w3_ = ((f * f) * f) / 6.0;
+    float after = (1.0 - w0_) - w1_;
+    return metal::float3((w1_ / (w0_ + w1_)) - 1.0, (w3_ / after) + 1.0, after);
+}
+
+metal::float3 splineSlope(
+    float f_1
+) {
+    float share = (0.5 + f_1) - (f_1 * f_1);
+    return metal::float3(((f_1 * (2.0 - (1.5 * f_1))) / share) - 1.0, (((0.5 * f_1) * f_1) / share) + 1.0, share);
+}
+
+metal::float4 trackAt(
+    metal::float2 uv_1,
+    constant TerrainParams& land,
+    metal::texture2d<float, metal::access::sample> tracks,
+    metal::sampler linearClamp
+) {
+    float _e3 = land.trackStep;
+    float texel = _e3 / 1.5;
+    metal::float2 at = (uv_1 / metal::float2(texel)) - metal::float2(0.5);
+    metal::float2 base_1 = (metal::floor(at) + metal::float2(0.5)) * texel;
+    metal::float2 f_2 = metal::fract(at);
+    metal::float3 _e18 = splineValue(f_2.x);
+    metal::float3 _e20 = splineValue(f_2.y);
+    metal::float4 _e29 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.x, _e20.x) * texel), metal::level(0.0));
+    metal::float4 _e38 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.y, _e20.x) * texel), metal::level(0.0));
+    metal::float4 north = metal::mix(_e29, _e38, _e18.z);
+    metal::float4 _e49 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.x, _e20.y) * texel), metal::level(0.0));
+    metal::float4 _e58 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.y, _e20.y) * texel), metal::level(0.0));
+    metal::float4 south = metal::mix(_e49, _e58, _e18.z);
+    return metal::mix(north, south, _e20.z);
+}
+
+metal::float2 grooveAcross(
+    metal::float2 uv_2,
+    constant TerrainParams& land,
+    metal::texture2d<float, metal::access::sample> tracks,
+    metal::sampler linearClamp
+) {
+    float _e3 = land.trackStep;
+    float texel_1 = _e3 / 1.5;
+    metal::float2 at_1 = (uv_2 / metal::float2(texel_1)) - metal::float2(0.5);
+    metal::float2 base_2 = (metal::floor(at_1) + metal::float2(0.5)) * texel_1;
+    metal::float2 f_3 = metal::fract(at_1);
+    metal::float3 _e18 = splineValue(f_3.x);
+    metal::float3 _e20 = splineValue(f_3.y);
+    metal::float3 _e22 = splineSlope(f_3.x);
+    metal::float3 _e24 = splineSlope(f_3.y);
+    metal::float4 _e33 = tracks.sample(linearClamp, base_2 + (metal::float2(_e22.y, _e20.x) * texel_1), metal::level(0.0));
+    metal::float4 _e43 = tracks.sample(linearClamp, base_2 + (metal::float2(_e22.x, _e20.x) * texel_1), metal::level(0.0));
+    float north_1 = _e33.x - _e43.x;
+    metal::float4 _e54 = tracks.sample(linearClamp, base_2 + (metal::float2(_e22.y, _e20.y) * texel_1), metal::level(0.0));
+    metal::float4 _e64 = tracks.sample(linearClamp, base_2 + (metal::float2(_e22.x, _e20.y) * texel_1), metal::level(0.0));
+    float south_1 = _e54.x - _e64.x;
+    metal::float4 _e75 = tracks.sample(linearClamp, base_2 + (metal::float2(_e18.x, _e24.y) * texel_1), metal::level(0.0));
+    metal::float4 _e85 = tracks.sample(linearClamp, base_2 + (metal::float2(_e18.x, _e24.x) * texel_1), metal::level(0.0));
+    float west = _e75.x - _e85.x;
+    metal::float4 _e96 = tracks.sample(linearClamp, base_2 + (metal::float2(_e18.y, _e24.y) * texel_1), metal::level(0.0));
+    metal::float4 _e106 = tracks.sample(linearClamp, base_2 + (metal::float2(_e18.y, _e24.x) * texel_1), metal::level(0.0));
+    float east = _e96.x - _e106.x;
+    return metal::float2(metal::mix(north_1, south_1, _e20.z) * _e22.z, metal::mix(west, east, _e18.z) * _e24.z) * 2.4;
+}
+
 metal::float2 terrainUv(
     metal::float3 world,
     constant TerrainParams& land
@@ -409,10 +479,10 @@ metal::float3 fogged(
 
 metal::float3 hazed(
     metal::float3 rgb_2,
-    metal::float2 uv_1,
+    metal::float2 uv_3,
     metal::float3 sky_1
 ) {
-    float edge = metal::max(metal::abs(uv_1.x - 0.5), metal::abs(uv_1.y - 0.5));
+    float edge = metal::max(metal::abs(uv_3.x - 0.5), metal::abs(uv_3.y - 0.5));
     return metal::mix(rgb_2, sky_1, metal::smoothstep(0.41, 0.49, edge));
 }
 
@@ -433,20 +503,6 @@ float ridgeInk(
     return 1.0 - metal::smoothstep(0.1, 0.17, facing);
 }
 
-metal::float2 grooveAcross(
-    metal::float2 uv_2,
-    constant TerrainParams& land,
-    metal::texture2d<float, metal::access::sample> tracks,
-    metal::sampler linearClamp
-) {
-    float s = land.trackStep;
-    metal::float4 _e10 = tracks.sample(linearClamp, uv_2 + metal::float2(s, 0.0), metal::level(0.0));
-    metal::float4 _e18 = tracks.sample(linearClamp, uv_2 - metal::float2(s, 0.0), metal::level(0.0));
-    metal::float4 _e27 = tracks.sample(linearClamp, uv_2 + metal::float2(0.0, s), metal::level(0.0));
-    metal::float4 _e35 = tracks.sample(linearClamp, uv_2 - metal::float2(0.0, s), metal::level(0.0));
-    return metal::float2(_e10.x - _e18.x, _e27.x - _e35.x);
-}
-
 float hash2_(
     metal::float2 p
 ) {
@@ -457,8 +513,8 @@ float valueNoise(
     metal::float2 p_1
 ) {
     metal::float2 i = metal::floor(p_1);
-    metal::float2 f = metal::fract(p_1);
-    metal::float2 u = (f * f) * (metal::float2(3.0, 3.0) - (f * 2.0));
+    metal::float2 f_4 = metal::fract(p_1);
+    metal::float2 u = (f_4 * f_4) * (metal::float2(3.0, 3.0) - (f_4 * 2.0));
     float _e11 = hash2_(i);
     float _e16 = hash2_(i + metal::float2(1.0, 0.0));
     float top = metal::mix(_e11, _e16, u.x);
@@ -472,8 +528,8 @@ float isoLine(
     float v_2,
     float width
 ) {
-    float f_1 = metal::fract(v_2);
-    float dist = metal::min(f_1, 1.0 - f_1);
+    float f_5 = metal::fract(v_2);
+    float dist = metal::min(f_5, 1.0 - f_5);
     float w = metal::fwidth(v_2);
     return (1.0 - metal::smoothstep((w * width) * 0.5, w * ((width * 0.5) + 1.0), dist)) * (1.0 - metal::smoothstep(0.12, 0.3, w));
 }
@@ -505,6 +561,20 @@ metal::float3 inked(
     float _e44 = isoLine(world_4.y / 250.0, 1.8);
     float contour = metal::max(_e37 * 0.3, _e44 * 0.5);
     return metal::mix(shaded, metal::float3(0.29411766, 0.2, 0.12941177), metal::max(hatch, contour) * strength);
+}
+
+metal::float3 hollowed(
+    metal::float3 rgb_4,
+    metal::float3 shade,
+    float open
+) {
+    return rgb_4 * metal::mix(metal::float3(1.0), shade, 1.0 - metal::smoothstep(0.5, 0.85, open));
+}
+
+float standAt(
+    float density
+) {
+    return metal::smoothstep(0.3, 0.38, density);
 }
 
 metal::int2 naga_f2i32(metal::float2 value) {
@@ -585,6 +655,7 @@ fragment toonFragmentOutput toonFragment(
 , metal::texture2d<float, metal::access::sample> light [[texture(1)]]
 , metal::texture2d<float, metal::access::sample> tracks [[texture(2)]]
 , metal::texture2d<float, metal::access::sample> map [[texture(3)]]
+, metal::texture2d<float, metal::access::sample> look [[texture(4)]]
 ) {
     constexpr metal::sampler linearClamp(
         metal::s_address::clamp_to_edge,
@@ -610,17 +681,21 @@ fragment toonFragmentOutput toonFragment(
     float _e41 = bands(metal::max(metal::dot(n_1, _e36), 0.0) * sunlight);
     metal::float4 _e44 = map.sample(linearClamp, _e4);
     metal::float3 piste = _e44.xyz;
-    metal::float3 _e52 = land.sunColor;
-    metal::float3 snow = metal::mix(metal::float3(0.56, 0.68, 0.9), metal::float3(1.0, 1.0, 1.0) * _e52, _e41) * piste;
-    metal::float3 _e62 = land.sunColor;
-    metal::float3 rock = metal::mix(metal::float3(0.34, 0.33, 0.4), metal::float3(0.62, 0.57, 0.53) * _e62, _e41);
+    metal::float4 lk = look.sample(linearClamp, _e4);
+    metal::float3 _e55 = land.sunColor;
+    metal::float3 ground = metal::mix(metal::float3(0.56, 0.68, 0.9), metal::float3(1.0, 1.0, 1.0) * _e55, _e41) * piste;
+    float _e66 = standAt(lk.w);
+    metal::float3 _e78 = hollowed(ground * metal::mix(metal::float3(1.0), metal::float3(0.72, 0.85, 0.89), _e66), metal::float3(0.8, 0.86, 0.96), lk.x);
+    metal::float3 _e81 = land.sunColor;
+    metal::float3 rock = metal::mix(metal::float3(0.34, 0.33, 0.4), metal::float3(0.62, 0.57, 0.53) * _e81, _e41);
     float bare = metal::smoothstep(0.69, 0.68, n_1.y);
-    metal::float3 floorColor = metal::mix(snow, snow * metal::mix(metal::float3(0.93, 0.95, 0.99), metal::float3(0.82, 0.85, 0.92), track.w), metal::smoothstep(0.4, 0.7, track.x));
+    metal::float3 floorColor = metal::mix(_e78, _e78 * metal::mix(metal::float3(0.93, 0.95, 0.99), metal::float3(0.82, 0.85, 0.92), track.w), metal::smoothstep(0.4, 0.7, track.x));
     metal::float3 shaded_1 = metal::mix(floorColor, floorColor * metal::float3(0.7, 0.76, 0.88), metal::clamp(-(wall) * 1.6, 0.0, 1.0));
-    float _e106 = ridgeInk(n_1, world_6, land);
-    metal::float3 rgb_4 = metal::mix(metal::mix(shaded_1, rock, bare), metal::float3(0.2, 0.27, 0.45), _e106 * 0.8);
-    metal::float3 _e118 = fogged(rgb_4, world_6, metal::float3(0.84, 0.88, 0.93), land);
-    return toonFragmentOutput { metal::float4(_e118, 1.0) };
+    float _e125 = ridgeInk(n_1, world_6, land);
+    metal::float3 rgb_5 = metal::mix(metal::mix(shaded_1, rock, bare), metal::float3(0.2, 0.27, 0.45), _e125 * 0.8);
+    metal::float3 _e137 = fogged(rgb_5, world_6, metal::float3(0.84, 0.88, 0.93), land);
+    metal::float3 _e142 = hazed(_e137, _e4, metal::float3(0.84, 0.88, 0.93));
+    return toonFragmentOutput { metal::float4(_e142, 1.0) };
 }
 
 
@@ -656,7 +731,7 @@ fragment streetFragmentOutput streetFragment(
     metal::float3 _e15 = land.sunDir;
     float l_2 = metal::max(metal::dot(metal::normalize(in_1.normal), _e15), 0.0) * sunlight_1;
     float _e20 = bands(l_2);
-    metal::float3 ground = street * metal::mix(0.72, 1.06, _e20);
+    metal::float3 ground_1 = street * metal::mix(0.72, 1.06, _e20);
     float shore = m.w * 255.0;
     float isLake = metal::smoothstep(0.3, 1.3, shore);
     metal::float3 blue = metal::mix(metal::mix(metal::float3(0.56, 0.86, 0.87), metal::float3(0.32, 0.72, 0.86), metal::smoothstep(8.0, 10.0, shore)), metal::float3(0.27, 0.64, 0.83), metal::smoothstep(29.0, 31.0, shore));
@@ -665,7 +740,7 @@ fragment streetFragmentOutput streetFragment(
     float t_2 = land.time;
     float glint = metal::sin((ripple.x + (t_2 * 0.8)) + (metal::sin(ripple.y * 0.7) * 2.0)) * metal::sin(((ripple.y * 1.7) - (t_2 * 0.5)) + metal::sin(ripple.x * 0.5));
     metal::float3 lake = metal::mix(blue, metal::float3(0.93, 0.98, 1.0), metal::smoothstep(0.93, 0.98, glint) * 0.4);
-    metal::float3 _e102 = fogged(metal::mix(ground, lake, isLake), world_7, metal::float3(0.84, 0.88, 0.93), land);
+    metal::float3 _e102 = fogged(metal::mix(ground_1, lake, isLake), world_7, metal::float3(0.84, 0.88, 0.93), land);
     metal::float3 _e107 = hazed(_e102, _e2, metal::float3(0.84, 0.88, 0.93));
     return streetFragmentOutput { metal::float4(_e107, 1.0) };
 }
@@ -685,6 +760,7 @@ fragment fantasySnowFragmentOutput fantasySnowFragment(
 , metal::texture2d<float, metal::access::sample> light [[texture(1)]]
 , metal::texture2d<float, metal::access::sample> tracks [[texture(2)]]
 , metal::texture2d<float, metal::access::sample> map [[texture(3)]]
+, metal::texture2d<float, metal::access::sample> look [[texture(4)]]
 ) {
     constexpr metal::sampler linearClamp(
         metal::s_address::clamp_to_edge,
@@ -700,24 +776,29 @@ fragment fantasySnowFragmentOutput fantasySnowFragment(
     metal::float2 _e4 = terrainUv(world_8, land);
     metal::float4 _e7 = light.sample(linearClamp, _e4);
     float sunlight_2 = _e7.x;
-    metal::float4 track_1 = tracks.sample(linearClamp, _e4);
-    metal::float3 _e14 = land.sunDir;
-    float _e19 = bands(metal::max(metal::dot(n_2, _e14), 0.0) * sunlight_2);
-    metal::float3 _e20 = parchment(world_8, land);
+    metal::float4 _e9 = trackAt(_e4, land, tracks, linearClamp);
+    metal::float3 _e12 = land.sunDir;
+    float _e17 = bands(metal::max(metal::dot(n_2, _e12), 0.0) * sunlight_2);
+    metal::float3 _e18 = parchment(world_8, land);
     float below = 1.0 - metal::smoothstep(1200.0, 1800.0, in_2.world.y);
-    metal::float3 ground_1 = metal::mix(_e20, metal::mix(_e20, metal::float3(0.8509804, 0.8235294, 0.6117647), 0.6), below);
+    metal::float3 ground_2 = metal::mix(_e18, metal::mix(_e18, metal::float3(0.8509804, 0.8235294, 0.6117647), 0.6), below);
     float bare_1 = metal::smoothstep(0.69, 0.68, n_2.y);
-    metal::float4 _e40 = map.sample(linearClamp, _e4);
-    metal::float3 piste_1 = _e40.xyz;
-    metal::float3 washed = ground_1 * metal::mix(metal::float3(1.0, 1.0, 1.0), piste_1, 0.6);
-    metal::float3 _e57 = inked(metal::mix(washed, metal::float3(0.6627451, 0.5294118, 0.36078432), bare_1 * 0.85), world_8, _e19, 1.0, land);
-    metal::float3 outlined = metal::mix(_e57, metal::float3(0.29411766, 0.2, 0.12941177), metal::smoothstep(0.35, 0.55, track_1.y) * 0.9);
-    metal::float3 grooved = metal::mix(outlined, metal::mix(_e57, metal::float3(0.7607843, 0.23921569, 0.14117648), metal::mix(0.55, 0.95, track_1.w)), metal::smoothstep(0.4, 0.6, track_1.x));
-    float _e83 = ridgeInk(n_2, world_8, land);
-    metal::float3 rgb_5 = metal::mix(grooved, metal::float3(0.29411766, 0.2, 0.12941177), _e83 * 0.85);
-    metal::float3 _e95 = fogged(rgb_5, world_8, metal::float3(0.84705883, 0.7647059, 0.6039216), land);
-    metal::float3 _e100 = hazed(_e95, _e4, metal::float3(0.84705883, 0.7647059, 0.6039216));
-    return fantasySnowFragmentOutput { metal::float4(_e100, 1.0) };
+    metal::float4 _e38 = map.sample(linearClamp, _e4);
+    metal::float3 piste_1 = _e38.xyz;
+    metal::float4 lk_1 = look.sample(linearClamp, _e4);
+    float _e44 = standAt(lk_1.w);
+    float ring_1 = ((1.0 - metal::abs((_e44 * 2.0) - 1.0)) * (1.0 - bare_1)) * 0.4;
+    metal::float3 wooded = metal::mix(metal::mix(ground_2, metal::float3(0.7607843, 0.7490196, 0.5254902) * _e18, _e44 * 0.75), metal::float3(0.29411766, 0.2, 0.12941177), ring_1);
+    metal::float3 _e79 = hollowed(wooded, metal::mix(metal::float3(1.0), metal::float3(0.74485594, 0.6233766, 0.5124378), 0.5), lk_1.x);
+    metal::float3 washed = _e79 * metal::mix(metal::float3(1.0, 1.0, 1.0), piste_1, 0.6);
+    metal::float3 _e95 = inked(metal::mix(washed, metal::float3(0.6627451, 0.5294118, 0.36078432), bare_1 * 0.85), world_8, _e17, 1.0, land);
+    metal::float3 outlined = metal::mix(_e95, metal::float3(0.29411766, 0.2, 0.12941177), metal::smoothstep(0.35, 0.55, _e9.y) * 0.9);
+    metal::float3 grooved = metal::mix(outlined, metal::mix(_e95, metal::float3(0.7607843, 0.23921569, 0.14117648), metal::mix(0.55, 0.95, _e9.w)), metal::smoothstep(0.4, 0.6, _e9.x));
+    float _e121 = ridgeInk(n_2, world_8, land);
+    metal::float3 rgb_6 = metal::mix(grooved, metal::float3(0.29411766, 0.2, 0.12941177), _e121 * 0.85);
+    metal::float3 _e133 = fogged(rgb_6, world_8, metal::float3(0.84705883, 0.7647059, 0.6039216), land);
+    metal::float3 _e138 = hazed(_e133, _e4, metal::float3(0.84705883, 0.7647059, 0.6039216));
+    return fantasySnowFragmentOutput { metal::float4(_e138, 1.0) };
 }
 
 
@@ -818,8 +899,8 @@ fragment realSnowFragmentOutput realSnowFragment(
     metal::float2 _e4 = terrainUv(world_10, land);
     metal::float4 _e7 = light.sample(linearClamp, _e4);
     float sunlight_4 = _e7.x;
-    metal::float4 lk = look.sample(linearClamp, _e4);
-    metal::float4 track_2 = tracks.sample(linearClamp, _e4);
+    metal::float4 lk_2 = look.sample(linearClamp, _e4);
+    metal::float4 track_1 = tracks.sample(linearClamp, _e4);
     float _e16 = metal::fwidth(in_4.world.x);
     float _e18 = metal::fwidth(in_4.world.z);
     float metresPerPx = _e16 + _e18;
@@ -829,12 +910,12 @@ fragment realSnowFragmentOutput realSnowFragment(
     float big = _e34.x;
     float steep = 1.0 - n_3.y;
     float flat = metal::max(metal::length(n_3.xz), 0.001);
-    float north = (-(n_3.z) / flat) * metal::smoothstep(0.03, 0.15, steep);
-    float hollow = ((lk.y - 0.5) * 0.6) + ((lk.z - 0.5) * 0.4);
+    float north_2 = (-(n_3.z) / flat) * metal::smoothstep(0.03, 0.15, steep);
+    float hollow = ((lk_2.y - 0.5) * 0.6) + ((lk_2.z - 0.5) * 0.4);
     float _e63 = real.gullySnow;
     float _e69 = real.northSnow;
     float _e80 = real.detail;
-    float shift = metal::clamp(((((hollow * _e63) * 0.3) + ((north * _e69) * 0.08)) + (((fbm - 0.5) * 0.16) * _e80)) + ((big - 0.5) * 0.06), -0.14, 0.2);
+    float shift = metal::clamp(((((hollow * _e63) * 0.3) + ((north_2 * _e69) * 0.08)) + (((fbm - 0.5) * 0.16) * _e80)) + ((big - 0.5) * 0.06), -0.14, 0.2);
     float _e93 = real.rockFrom;
     float _e97 = real.rockTo;
     float rock_1 = metal::smoothstep(_e93 + shift, _e97 + shift, steep);
@@ -925,7 +1006,7 @@ fragment realSnowFragmentOutput realSnowFragment(
     metal::float3 tintAway = metal::float3(1.0) - _e278;
     metal::float3 marked = metal::pow(metal::float3(1.0) - ((tintAway / metal::float3(metal::max(metal::max(metal::max(tintAway.x, tintAway.y), tintAway.z), 0.0001))) * 0.3), metal::float3(8.8));
     metal::float3 wash = metal::mix(metal::mix(paler, metal::float3(1.0), faded), marked, full);
-    float ragged = metal::smoothstep(0.25, 0.6, lk.w + ((fbm - 0.5) * 0.35));
+    float ragged = metal::smoothstep(0.25, 0.6, lk_2.w + ((fbm - 0.5) * 0.35));
     float afar = metal::smoothstep(0.5, 3.0, metresPerPx);
     float _e325 = real.forest;
     float forest = (((ragged * afar) * (1.0 - metal::smoothstep(0.35, 0.6, steep))) * (1.0 - piste_2)) * _e325;
@@ -942,77 +1023,77 @@ fragment realSnowFragmentOutput realSnowFragment(
         float _e382 = real.detailGain;
         slope = ((_e375.yz - metal::float2(0.5)) / metal::float2(_e382)) * 0.8;
     }
-    if (track_2.y > 0.0) {
+    if (track_1.y > 0.0) {
         metal::float2 _e393 = grooveAcross(_e4, land, tracks, linearClamp);
-        across = _e393;
+        across = _e393 * metal::smoothstep(0.0, 0.5, track_1.y);
     }
-    float _e395 = slope.x;
-    float _e397 = slope.y;
-    float _e403 = across.x;
-    float _e405 = across.y;
-    metal::float3 nn = metal::normalize((n_3 + (metal::float3(_e395, 0.0, _e397) * bump)) + (metal::float3(_e403, 0.0, _e405) * 2.0));
-    float _e424 = real.detailCells;
-    metal::float2 sq = metal::float2((in_4.world.y / 2.5) + (fbm * 3.0), in_4.world.x / 300.0) / metal::float2(_e424);
+    float _e400 = slope.x;
+    float _e402 = slope.y;
+    float _e408 = across.x;
+    float _e410 = across.y;
+    metal::float3 nn = metal::normalize((n_3 + (metal::float3(_e400, 0.0, _e402) * bump)) + (metal::float3(_e408, 0.0, _e410) * 2.0));
+    float _e429 = real.detailCells;
+    metal::float2 sq = metal::float2((in_4.world.y / 2.5) + (fbm * 3.0), in_4.world.x / 300.0) / metal::float2(_e429);
     metal::float2 sx = metal::dfdx(sq);
     metal::float2 sy = metal::dfdy(sq);
     if (rock_1 > 0.0) {
-        metal::float4 _e435 = detail.sample(linearRepeatMip, sq, metal::gradient2d(sx, sy));
-        strata = _e435.x;
+        metal::float4 _e440 = detail.sample(linearRepeatMip, sq, metal::gradient2d(sx, sy));
+        strata = _e440.x;
     }
-    float _e437 = strata;
-    float _e443 = real.detail;
-    metal::float3 rockAlbedo = metal::mix(metal::float3(0.07, 0.062, 0.055), metal::float3(0.22, 0.2, 0.18), metal::clamp(((_e437 * fbm) * 1.6) * _e443, 0.0, 1.0));
-    float _e461 = real.groomed;
-    metal::float3 snowAlbedo = metal::float3(0.9, 0.92, 0.96) * ((1.0 + ((piste_2 * 0.04) * _e461)) - (((1.0 - piste_2) * (fbm - 0.5)) * 0.06));
-    metal::float3 packed = snowAlbedo * metal::mix(1.0, 0.86, metal::smoothstep(0.4, 0.7, track_2.x));
+    float _e442 = strata;
+    float _e448 = real.detail;
+    metal::float3 rockAlbedo = metal::mix(metal::float3(0.07, 0.062, 0.055), metal::float3(0.22, 0.2, 0.18), metal::clamp(((_e442 * fbm) * 1.6) * _e448, 0.0, 1.0));
+    float _e466 = real.groomed;
+    metal::float3 snowAlbedo = metal::float3(0.9, 0.92, 0.96) * ((1.0 + ((piste_2 * 0.04) * _e466)) - (((1.0 - piste_2) * (fbm - 0.5)) * 0.06));
+    metal::float3 packed = snowAlbedo * metal::mix(1.0, 0.86, metal::smoothstep(0.4, 0.7, track_1.x));
     metal::float3 snowy = metal::mix(packed * wash, accent, line);
-    metal::float3 ground_2 = metal::mix(metal::mix(snowy, metal::float3(0.035, 0.055, 0.045) * (0.6 + (fbm * 0.8)), forest), rockAlbedo, rock_1);
+    metal::float3 ground_3 = metal::mix(metal::mix(snowy, metal::float3(0.035, 0.055, 0.045) * (0.6 + (fbm * 0.8)), forest), rockAlbedo, rock_1);
     metal::float3 sun_1 = land.sunDir;
-    metal::float3 _e504 = land.sunColor;
-    float _e510 = real.sunStrength;
-    metal::float3 sunLin_1 = metal::pow(_e504, metal::float3(2.2)) * _e510;
+    metal::float3 _e509 = land.sunColor;
+    float _e515 = real.sunStrength;
+    metal::float3 sunLin_1 = metal::pow(_e509, metal::float3(2.2)) * _e515;
     float ndl = metal::dot(nn, sun_1);
-    float _e515 = real.wrap;
-    float _e519 = real.wrap;
-    float wrapped_1 = metal::clamp((ndl + _e515) / (1.0 + _e519), 0.0, 1.0);
+    float _e520 = real.wrap;
+    float _e524 = real.wrap;
+    float wrapped_1 = metal::clamp((ndl + _e520) / (1.0 + _e524), 0.0, 1.0);
     float diffuse = metal::mix(wrapped_1, metal::max(ndl, 0.0), metal::max(rock_1, forest));
-    float _e537 = real.aoStrength;
-    float ao = metal::clamp(1.0 - (((1.0 - lk.x) * 1.8) * _e537), 0.1, 1.0);
+    float _e542 = real.aoStrength;
+    float ao = metal::clamp(1.0 - (((1.0 - lk_2.x) * 1.8) * _e542), 0.1, 1.0);
     float daylight = 0.35 + (0.65 * metal::smoothstep(-0.05, 0.4, sun_1.y));
-    float _e554 = real.skyStrength;
-    metal::float3 skyLight = metal::float3(0.3, 0.45, 0.8) * (((_e554 * daylight) * (0.55 + (0.45 * nn.y))) * ao);
-    rgb = ground_2 * ((sunLin_1 * (diffuse * sunlight_4)) + skyLight);
-    metal::float3 _e573 = rgb;
-    rgb = _e573 + ((((marked * full) * (1.0 - rock_1)) * (1.0 - forest)) * 0.6);
+    float _e559 = real.skyStrength;
+    metal::float3 skyLight = metal::float3(0.3, 0.45, 0.8) * (((_e559 * daylight) * (0.55 + (0.45 * nn.y))) * ao);
+    rgb = ground_3 * ((sunLin_1 * (diffuse * sunlight_4)) + skyLight);
+    metal::float3 _e578 = rgb;
+    rgb = _e578 + ((((marked * full) * (1.0 - rock_1)) * (1.0 - forest)) * 0.6);
     if (metresPerPx < 1.2) {
         metal::float2 cell_1 = metal::floor(world_10.xz / metal::float2(0.6));
-        float _e591 = whiteAt(cell_1, real, detail);
-        float lucky = metal::step(0.97, _e591);
+        float _e596 = whiteAt(cell_1, real, detail);
+        float lucky = metal::step(0.97, _e596);
         if (lucky > 0.0) {
-            metal::float3 _e598 = land.eye;
-            metal::float3 V = metal::normalize(_e598 - world_10);
-            float _e605 = whiteAt(cell_1 + metal::float2(101.0, 37.0), real, detail);
-            float _e612 = whiteAt(cell_1 + metal::float2(53.0, 179.0), real, detail);
-            metal::float3 facet = metal::normalize(n_3 + (metal::float3(_e605 - 0.5, 0.3, _e612 - 0.5) * 0.7));
+            metal::float3 _e603 = land.eye;
+            metal::float3 V = metal::normalize(_e603 - world_10);
+            float _e610 = whiteAt(cell_1 + metal::float2(101.0, 37.0), real, detail);
+            float _e617 = whiteAt(cell_1 + metal::float2(53.0, 179.0), real, detail);
+            metal::float3 facet = metal::normalize(n_3 + (metal::float3(_e610 - 0.5, 0.3, _e617 - 0.5) * 0.7));
             float glint_1 = metal::pow(metal::max(metal::dot(metal::reflect(sun_1 * -1.0, facet), V), 0.0), 40.0);
             float snowOnly = (1.0 - rock_1) * (1.0 - forest);
-            float _e645 = real.sparkle;
-            float sparkle = (((((lucky * glint_1) * sunlight_4) * snowOnly) * (1.0 - metal::smoothstep(0.3, 1.2, metresPerPx))) * _e645) * 4.0;
-            metal::float3 _e649 = rgb;
-            rgb = _e649 + (sunLin_1 * sparkle);
+            float _e650 = real.sparkle;
+            float sparkle = (((((lucky * glint_1) * sunlight_4) * snowOnly) * (1.0 - metal::smoothstep(0.3, 1.2, metresPerPx))) * _e650) * 4.0;
+            metal::float3 _e654 = rgb;
+            rgb = _e654 + (sunLin_1 * sparkle);
         }
     }
-    metal::float3 _e654 = land.eye;
-    metal::float3 toLand = world_10 - _e654;
-    metal::float3 _e663 = skyColor(metal::normalize(metal::float3(toLand.x, metal::max(toLand.y, 0.0), toLand.z)), land, real);
-    float _e668 = land.fogFar;
-    float _e674 = real.haze;
-    float air = 1.0 - metal::exp(((-(metal::length(toLand)) / _e668) * 1.1) * _e674);
+    metal::float3 _e659 = land.eye;
+    metal::float3 toLand = world_10 - _e659;
+    metal::float3 _e668 = skyColor(metal::normalize(metal::float3(toLand.x, metal::max(toLand.y, 0.0), toLand.z)), land, real);
+    float _e673 = land.fogFar;
+    float _e679 = real.haze;
+    float air = 1.0 - metal::exp(((-(metal::length(toLand)) / _e673) * 1.1) * _e679);
     float edgeOf = metal::max(metal::abs(_e4.x - 0.5), metal::abs(_e4.y - 0.5));
     float fade = metal::max(air * 0.9, metal::smoothstep(0.41, 0.49, edgeOf));
-    metal::float3 _e694 = rgb;
-    metal::float4 _e703 = realToScreen(metal::mix(_e694, _e663 * 0.95, fade * (1.0 - (full * 0.7))), real);
-    return realSnowFragmentOutput { _e703 };
+    metal::float3 _e699 = rgb;
+    metal::float4 _e708 = realToScreen(metal::mix(_e699, _e668 * 0.95, fade * (1.0 - (full * 0.7))), real);
+    return realSnowFragmentOutput { _e708 };
 }
 
 
@@ -1173,6 +1254,7 @@ struct AlpineParams {
     float treesM;
     float hazeM;
     float treeBase;
+    float treeScale;
     float cut;
 };
 struct AlpineOut {
@@ -1312,6 +1394,54 @@ float pisteMaskAt(
     return metal::smoothstep(0.04, 0.15, 1.0 - metal::min(metal::min(c_1.x, c_1.y), c_1.z));
 }
 
+metal::float3 splineValue(
+    float f
+) {
+    float g = 1.0 - f;
+    float w0_ = ((g * g) * g) / 6.0;
+    float w1_ = (((((3.0 * f) * f) * f) - ((6.0 * f) * f)) + 4.0) / 6.0;
+    float w3_ = ((f * f) * f) / 6.0;
+    float after = (1.0 - w0_) - w1_;
+    return metal::float3((w1_ / (w0_ + w1_)) - 1.0, (w3_ / after) + 1.0, after);
+}
+
+metal::float3 splineSlope(
+    float f_1
+) {
+    float share = (0.5 + f_1) - (f_1 * f_1);
+    return metal::float3(((f_1 * (2.0 - (1.5 * f_1))) / share) - 1.0, (((0.5 * f_1) * f_1) / share) + 1.0, share);
+}
+
+metal::float2 grooveAcross(
+    metal::float2 uv_1,
+    constant TerrainParams& land,
+    metal::texture2d<float, metal::access::sample> tracks,
+    metal::sampler linearClamp
+) {
+    float _e3 = land.trackStep;
+    float texel = _e3 / 1.5;
+    metal::float2 at_1 = (uv_1 / metal::float2(texel)) - metal::float2(0.5);
+    metal::float2 base_1 = (metal::floor(at_1) + metal::float2(0.5)) * texel;
+    metal::float2 f_2 = metal::fract(at_1);
+    metal::float3 _e18 = splineValue(f_2.x);
+    metal::float3 _e20 = splineValue(f_2.y);
+    metal::float3 _e22 = splineSlope(f_2.x);
+    metal::float3 _e24 = splineSlope(f_2.y);
+    metal::float4 _e33 = tracks.sample(linearClamp, base_1 + (metal::float2(_e22.y, _e20.x) * texel), metal::level(0.0));
+    metal::float4 _e43 = tracks.sample(linearClamp, base_1 + (metal::float2(_e22.x, _e20.x) * texel), metal::level(0.0));
+    float north = _e33.x - _e43.x;
+    metal::float4 _e54 = tracks.sample(linearClamp, base_1 + (metal::float2(_e22.y, _e20.y) * texel), metal::level(0.0));
+    metal::float4 _e64 = tracks.sample(linearClamp, base_1 + (metal::float2(_e22.x, _e20.y) * texel), metal::level(0.0));
+    float south = _e54.x - _e64.x;
+    metal::float4 _e75 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.x, _e24.y) * texel), metal::level(0.0));
+    metal::float4 _e85 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.x, _e24.x) * texel), metal::level(0.0));
+    float west = _e75.x - _e85.x;
+    metal::float4 _e96 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.y, _e24.y) * texel), metal::level(0.0));
+    metal::float4 _e106 = tracks.sample(linearClamp, base_1 + (metal::float2(_e18.y, _e24.x) * texel), metal::level(0.0));
+    float east = _e96.x - _e106.x;
+    return metal::float2(metal::mix(north, south, _e20.z) * _e22.z, metal::mix(west, east, _e18.z) * _e24.z) * 2.4;
+}
+
 uint naga_mod(uint lhs, uint rhs) {
     return lhs % metal::select(rhs, 1u, rhs == 0u);
 }
@@ -1384,6 +1514,21 @@ metal::float3 throughAir(
     return metal::mix(metal::mix(rgb_1, _e52 * 0.95, air * (1.0 - clear)), _e52, _e4);
 }
 
+float sunlightAt(
+    metal::float2 uv_2,
+    metal::texture2d<float, metal::access::sample> light,
+    metal::sampler linearClamp
+) {
+    metal::float2 s_2 = metal::float2(0.8) / static_cast<metal::float2>(metal::uint2(light.get_width(), light.get_height()));
+    metal::float4 _e15 = light.sample(linearClamp, uv_2 + metal::float2(s_2.x, s_2.y * 0.4));
+    metal::float4 _e25 = light.sample(linearClamp, uv_2 - metal::float2(s_2.x, s_2.y * 0.4));
+    float a_1 = _e15.x + _e25.x;
+    metal::float4 _e37 = light.sample(linearClamp, uv_2 + metal::float2(-(s_2.x) * 0.4, s_2.y));
+    metal::float4 _e48 = light.sample(linearClamp, uv_2 - metal::float2(-(s_2.x) * 0.4, s_2.y));
+    float b_1 = _e37.x + _e48.x;
+    return (a_1 + b_1) * 0.25;
+}
+
 Surface canopy(
     metal::float3 world_1,
     metal::float3 n_1,
@@ -1391,27 +1536,32 @@ Surface canopy(
     float blot,
     constant RealParams& real,
     metal::texture2d<float, metal::access::sample> detail,
-    metal::sampler linearRepeatMip
+    metal::sampler linearRepeatMip,
+    constant AlpineParams& alpine
 ) {
     Surface out_2 = {};
-    metal::float2 p = metal::float2((world_1.x * 0.83) + (world_1.z * 0.55), (world_1.z * 0.83) - (world_1.x * 0.55)) / metal::float2(5.2);
-    metal::float3 _e22 = detailAt(p, real, detail, linearRepeatMip);
-    metal::float3 fine = _e22.xyz;
-    metal::float3 _e32 = detailAt((world_1.xz / metal::float2(17.0)) + metal::float2(5.0, 29.0), real, detail, linearRepeatMip);
-    metal::float3 clump = _e32.xyz;
-    float seen = 1.0 - metal::smoothstep(1.2, 4.0, metresPerPx);
-    float seenClump = 1.0 - metal::smoothstep(5.0, 16.0, metresPerPx);
+    float _e21 = alpine.treeScale;
+    metal::float2 p = metal::float2((world_1.x * 0.83) + (world_1.z * 0.55), (world_1.z * 0.83) - (world_1.x * 0.55)) / metal::float2(5.2 * _e21);
+    metal::float3 _e26 = detailAt(p, real, detail, linearRepeatMip);
+    metal::float3 fine = _e26.xyz;
+    float _e31 = alpine.treeScale;
+    metal::float3 _e40 = detailAt((world_1.xz / metal::float2(17.0 * _e31)) + metal::float2(5.0, 29.0), real, detail, linearRepeatMip);
+    metal::float3 clump = _e40.xyz;
+    float _e44 = alpine.treeScale;
+    float grain = metresPerPx / _e44;
+    float seen = 1.0 - metal::smoothstep(1.2, 4.0, grain);
+    float seenClump = 1.0 - metal::smoothstep(5.0, 16.0, grain);
     float crown = metal::smoothstep(0.3, 0.7, fine.x);
-    metal::float3 _e56 = detailAt((world_1.xz / metal::float2(130.0)) + metal::float2(41.0, 7.0), real, detail, linearRepeatMip);
-    float stand = metal::smoothstep(0.25, 0.75, _e56.x);
+    metal::float3 _e68 = detailAt((world_1.xz / metal::float2(130.0)) + metal::float2(41.0, 7.0), real, detail, linearRepeatMip);
+    float stand = metal::smoothstep(0.25, 0.75, _e68.x);
     float shade = (metal::mix(0.75, metal::mix(0.35, 1.15, crown), seen) * metal::mix(1.0, 0.6 + (0.8 * clump.x), seenClump)) * metal::mix(0.72, 1.2, stand);
     float snowy = (0.07 + (0.1 * metal::smoothstep(0.35, 0.8, blot))) + ((0.1 * (crown - 0.5)) * seen);
     out_2.albedo = metal::mix(metal::float3(0.024, 0.043, 0.022), metal::float3(0.6, 0.58, 0.55), snowy) * shade;
     metal::float2 tilt = ((fine.yz * 0.55) * seen) + ((clump.yz * 0.35) * seenClump);
     out_2.normal = metal::normalize(n_1 - metal::float3(tilt.x, 0.0, tilt.y));
     out_2.rough = 1.0;
-    Surface _e121 = out_2;
-    return _e121;
+    Surface _e133 = out_2;
+    return _e133;
 }
 
 metal::float3 lit(
@@ -1469,11 +1619,11 @@ vertex nearVertexOutput nearVertex(
     metal::int2 _e4 = cellOf(v, piece.xy, _e3);
     float _e8 = land.spacing;
     float _e10 = halfSize(land);
-    metal::float2 at_1 = (static_cast<metal::float2>(_e4) * _e8) - metal::float2(_e10);
-    float _e14 = rimOf(at_1, alpine);
+    metal::float2 at_2 = (static_cast<metal::float2>(_e4) * _e8) - metal::float2(_e10);
+    float _e14 = rimOf(at_2, alpine);
     float drop = (v >= 4225u) ? (piece.z * (1.0 - _e14)) : 0.0;
     float _e27 = heightAtCell(_e4.x, _e4.y, land, heights);
-    out.world = metal::float3(at_1.x, _e27 - drop, at_1.y);
+    out.world = metal::float3(at_2.x, _e27 - drop, at_2.y);
     metal::float4x4 _e34 = land.viewProj;
     metal::float3 _e36 = out.world;
     out.pos = _e34 * metal::float4(_e36, 1.0);
@@ -1496,6 +1646,7 @@ fragment nearFragmentOutput nearFragment(
 , constant RealParams& real [[buffer(1)]]
 , metal::texture2d<float, metal::access::sample> heights [[texture(0)]]
 , metal::texture2d<float, metal::access::sample> light [[texture(1)]]
+, metal::texture2d<float, metal::access::sample> tracks [[texture(2)]]
 , metal::texture2d<float, metal::access::sample> map [[texture(3)]]
 , metal::texture2d<float, metal::access::sample> look [[texture(4)]]
 , metal::texture2d<float, metal::access::sample> detail [[texture(5)]]
@@ -1532,6 +1683,7 @@ fragment nearFragmentOutput nearFragment(
     );
     const AlpineOut in = { pos, varyings_1.world_2 };
     Surface surface = {};
+    metal::float2 across = metal::float2(0.0);
     metal::float3 rgb = {};
     metal::float3 world_2 = in.world;
     float _e5 = alpine.halfM;
@@ -1545,101 +1697,111 @@ fragment nearFragmentOutput nearFragment(
     metal::float4 here = cover.sample(smoothClamp, _e29);
     float _e34 = alpine.halfM;
     metal::float2 mapUv = (world_2.xz / metal::float2(2.0 * _e34)) + metal::float2(0.5);
-    metal::float4 _e44 = light.sample(linearClamp, mapUv);
-    float sunlight_1 = _e44.x;
+    float _e42 = sunlightAt(mapUv, light, linearClamp);
     metal::float4 lk = look.sample(linearClamp, _e8);
-    float _e50 = metal::fwidth(in.world.x);
-    float _e52 = metal::fwidth(in.world.z);
-    float metresPerPx_1 = _e50 + _e52;
-    metal::float3 _e58 = detailAt(world_2.xz / metal::float2(7.0), real, detail, linearRepeatMip);
-    float fbm = _e58.x;
-    metal::float3 _e68 = detailAt((world_2.xz / metal::float2(23.0)) + metal::float2(3.0, 17.0), real, detail, linearRepeatMip);
-    float mid = _e68.x;
-    metal::float3 _e78 = detailAt((world_2.xz / metal::float2(90.0)) + metal::float2(11.0, 5.0), real, detail, linearRepeatMip);
-    float big = _e78.x;
-    metal::float3 _e82 = land.eye;
-    float away = metal::length(world_2 - _e82);
-    metal::float4 _e87 = map.sample(linearClamp, mapUv);
-    metal::float3 pisteColor = _e87.xyz;
+    float _e47 = metal::fwidth(in.world.x);
+    float _e49 = metal::fwidth(in.world.z);
+    float metresPerPx_1 = _e47 + _e49;
+    metal::float3 _e55 = detailAt(world_2.xz / metal::float2(7.0), real, detail, linearRepeatMip);
+    float fbm = _e55.x;
+    metal::float3 _e65 = detailAt((world_2.xz / metal::float2(23.0)) + metal::float2(3.0, 17.0), real, detail, linearRepeatMip);
+    float mid = _e65.x;
+    metal::float3 _e75 = detailAt((world_2.xz / metal::float2(90.0)) + metal::float2(11.0, 5.0), real, detail, linearRepeatMip);
+    float big = _e75.x;
+    metal::float3 _e79 = land.eye;
+    float away = metal::length(world_2 - _e79);
+    metal::float4 _e84 = map.sample(linearClamp, mapUv);
+    metal::float3 pisteColor = _e84.xyz;
     float piste = metal::smoothstep(0.04, 0.15, 1.0 - metal::min(metal::min(pisteColor.x, pisteColor.y), pisteColor.z));
-    float _e103 = alpine.halfM;
-    float reach = (metresPerPx_1 * 0.75) / (2.0 * _e103);
-    float _e110 = pisteMaskAt(mapUv + metal::float2(reach, 0.0), map, linearClamp);
-    float _e114 = pisteMaskAt(mapUv - metal::float2(reach, 0.0), map, linearClamp);
-    float _e119 = pisteMaskAt(mapUv + metal::float2(0.0, reach), map, linearClamp);
-    float _e123 = pisteMaskAt(mapUv - metal::float2(0.0, reach), map, linearClamp);
-    float outside = metal::min(metal::min(_e110, _e114), metal::min(_e119, _e123));
-    metal::float4 _e128 = picked.sample(linearClamp, mapUv);
-    metal::float2 mark = _e128.xy;
+    float _e100 = alpine.halfM;
+    float reach = (metresPerPx_1 * 0.75) / (2.0 * _e100);
+    float _e107 = pisteMaskAt(mapUv + metal::float2(reach, 0.0), map, linearClamp);
+    float _e111 = pisteMaskAt(mapUv - metal::float2(reach, 0.0), map, linearClamp);
+    float _e116 = pisteMaskAt(mapUv + metal::float2(0.0, reach), map, linearClamp);
+    float _e120 = pisteMaskAt(mapUv - metal::float2(0.0, reach), map, linearClamp);
+    float outside = metal::min(metal::min(_e107, _e111), metal::min(_e116, _e120));
+    metal::float4 _e125 = picked.sample(linearClamp, mapUv);
+    metal::float2 mark = _e125.xy;
     float full = mark.x * metal::max(piste, metal::smoothstep(1.0, 6.0, metresPerPx_1));
     float faded = (mark.y * (1.0 - mark.x)) * 0.35;
-    float _e148 = real.pisteAccent;
-    float line = (((piste * (1.0 - outside)) * _e148) * 0.8) * (1.0 - faded);
+    float _e145 = real.pisteAccent;
+    float line = (((piste * (1.0 - outside)) * _e145) * 0.8) * (1.0 - faded);
     metal::float3 pale = metal::float3(1.0) - pisteColor;
     metal::float3 hue = metal::float3(1.0) - ((pale / metal::float3(metal::max(metal::max(metal::max(pale.x, pale.y), pale.z), 0.0001))) * 0.3);
     metal::float3 accent = metal::pow(hue, metal::float3(8.8));
-    float _e179 = real.pisteFill;
-    float _e188 = real.pisteFill;
-    metal::float3 paler = metal::mix(metal::float3(1.0), metal::pow(hue, metal::float3(3.3 * metal::max(_e179, 1.0))), (piste * metal::min(_e188, 1.0)) * 0.9);
+    float _e176 = real.pisteFill;
+    float _e185 = real.pisteFill;
+    metal::float3 paler = metal::mix(metal::float3(1.0), metal::pow(hue, metal::float3(3.3 * metal::max(_e176, 1.0))), (piste * metal::min(_e185, 1.0)) * 0.9);
     metal::float3 wash = metal::mix(metal::mix(paler, metal::float3(1.0), faded), accent, full);
     float steep_1 = 1.0 - _e20.y;
-    float north = (-(_e20.z) / metal::max(metal::length(_e20.xz), 0.001)) * metal::smoothstep(0.03, 0.15, steep_1);
+    float north_1 = (-(_e20.z) / metal::max(metal::length(_e20.xz), 0.001)) * metal::smoothstep(0.03, 0.15, steep_1);
     float hollow = ((lk.y - 0.5) * 0.6) + ((lk.z - 0.5) * 0.4);
-    float _e226 = real.gullySnow;
-    float _e232 = real.northSnow;
-    float _e253 = real.detail;
-    float ragged_1 = metal::clamp((((hollow * _e226) * 0.3) + ((north * _e232) * 0.08)) + (((((fbm - 0.5) * 0.14) + ((mid - 0.5) * 0.12)) + ((big - 0.5) * 0.1)) * _e253), -0.16, 0.2);
+    float _e223 = real.gullySnow;
+    float _e229 = real.northSnow;
+    float _e250 = real.detail;
+    float ragged_1 = metal::clamp((((hollow * _e223) * 0.3) + ((north_1 * _e229) * 0.08)) + (((((fbm - 0.5) * 0.14) + ((mid - 0.5) * 0.12)) + ((big - 0.5) * 0.1)) * _e250), -0.16, 0.2);
     float wood = metal::smoothstep(0.3, 0.55, here.x + ((mid - 0.5) * 0.5)) * (1.0 - piste);
-    float _e272 = rockiness(steep_1, here.y, wood, ragged_1, real);
-    float rock = _e272 * (1.0 - (piste * 0.8));
-    float _e292 = real.detailCells;
-    metal::float2 q = metal::mix(metal::float2(in.world.x / 1.2, in.world.z / 6.0), world_2.xz / metal::float2(3.0), rock) / metal::float2(_e292);
+    float _e269 = rockiness(steep_1, here.y, wood, ragged_1, real);
+    float rock = _e269 * (1.0 - (piste * 0.8));
+    float _e289 = real.detailCells;
+    metal::float2 q = metal::mix(metal::float2(in.world.x / 1.2, in.world.z / 6.0), world_2.xz / metal::float2(3.0), rock) / metal::float2(_e289);
     metal::float2 qx = metal::dfdx(q);
     metal::float2 qy = metal::dfdy(q);
     float near = 1.0 - metal::smoothstep(1.5, 6.0, metresPerPx_1);
-    float _e304 = real.detail;
-    float grain = (_e304 * near) * metal::mix(0.07 * (1.0 - piste), 0.9, rock);
-    metal::float3 _e317 = detailAt(world_2.xz / metal::float2(14.0), real, detail, linearRepeatMip);
-    metal::float2 coarse = ((_e317.yz * rock) * 0.5) * (1.0 - metal::smoothstep(6.0, 20.0, metresPerPx_1));
-    metal::float4 _e330 = detail.sample(linearRepeatMip, q, metal::gradient2d(qx, qy));
-    float _e337 = real.detailGain;
-    metal::float2 slope_1 = ((((_e330.yz - metal::float2(0.5)) / metal::float2(_e337)) * 0.8) * grain) + coarse;
-    float _e356 = real.detailCells;
-    metal::float2 sq = metal::float2((in.world.y / 2.5) + (fbm * 3.0), in.world.x / 300.0) / metal::float2(_e356);
-    metal::float2 _e361 = metal::dfdx(sq);
-    metal::float2 _e362 = metal::dfdy(sq);
-    metal::float4 _e363 = detail.sample(linearRepeatMip, sq, metal::gradient2d(_e361, _e362));
-    float strata = _e363.x;
+    float _e301 = real.detail;
+    float grain_1 = (_e301 * near) * metal::mix(0.07 * (1.0 - piste), 0.9, rock);
+    metal::float3 _e314 = detailAt(world_2.xz / metal::float2(14.0), real, detail, linearRepeatMip);
+    metal::float2 coarse = ((_e314.yz * rock) * 0.5) * (1.0 - metal::smoothstep(6.0, 20.0, metresPerPx_1));
+    metal::float4 _e327 = detail.sample(linearRepeatMip, q, metal::gradient2d(qx, qy));
+    float _e334 = real.detailGain;
+    metal::float2 slope_1 = ((((_e327.yz - metal::float2(0.5)) / metal::float2(_e334)) * 0.8) * grain_1) + coarse;
+    float _e353 = real.detailCells;
+    metal::float2 sq = metal::float2((in.world.y / 2.5) + (fbm * 3.0), in.world.x / 300.0) / metal::float2(_e353);
+    metal::float2 _e358 = metal::dfdx(sq);
+    metal::float2 _e359 = metal::dfdy(sq);
+    metal::float4 _e360 = detail.sample(linearRepeatMip, sq, metal::gradient2d(_e358, _e359));
+    float strata = _e360.x;
     metal::float3 stone = metal::mix(metal::float3(0.07, 0.062, 0.055), metal::float3(0.22, 0.2, 0.18), metal::clamp(((strata * fbm) * 1.2) + ((big - 0.5) * 0.8), 0.0, 1.0));
     metal::float3 blue = metal::mix(metal::float3(1.0), metal::float3(0.72, 0.88, 1.0), here.z * metal::smoothstep(0.12, 0.35, steep_1));
     metal::float3 snow = (metal::float3(0.9, 0.92, 0.96) * blue) * ((1.0 + (piste * 0.04)) - (((1.0 - piste) * (fbm - 0.5)) * 0.06));
     surface.albedo = metal::mix(metal::mix(snow * wash, accent, line), stone, rock);
-    surface.normal = metal::normalize(_e20 + metal::float3(slope_1.x, 0.0, slope_1.y));
+    metal::float4 track = tracks.sample(linearClamp, mapUv);
+    if (track.y > 0.0) {
+        metal::float2 _e426 = grooveAcross(mapUv, land, tracks, linearClamp);
+        across = _e426 * metal::smoothstep(0.0, 0.5, track.y);
+    }
+    metal::float3 _e434 = surface.albedo;
+    surface.albedo = _e434 * metal::mix(1.0, 0.86, metal::smoothstep(0.4, 0.7, track.x) * (1.0 - rock));
+    float _e453 = across.x;
+    float _e455 = across.y;
+    surface.normal = metal::normalize((_e20 + metal::float3(slope_1.x, 0.0, slope_1.y)) + (metal::float3(_e453, 0.0, _e455) * 2.0));
     surface.rough = rock;
-    Surface _e428 = canopy(world_2, _e20, metresPerPx_1, big, real, detail, linearRepeatMip);
-    float _e431 = alpine.treesM;
-    float paint = wood * metal::smoothstep(0.45, 0.92, away / _e431);
-    metal::float3 _e439 = surface.albedo;
-    surface.albedo = metal::mix(_e439 * (1.0 - (wood * 0.6)), _e428.albedo, paint);
-    metal::float3 _e449 = surface.normal;
-    surface.normal = metal::normalize(metal::mix(_e449, _e428.normal, paint));
-    float _e455 = surface.rough;
-    surface.rough = metal::max(_e455, paint);
-    float _e464 = real.aoStrength;
-    float open_1 = metal::clamp(1.0 - (((1.0 - lk.x) * 1.8) * _e464), 0.1, 1.0);
-    Surface _e471 = surface;
-    metal::float3 _e472 = lit(_e471, sunlight_1, open_1, land, real);
-    rgb = _e472;
-    metal::float3 _e474 = rgb;
-    rgb = _e474 + ((((accent * full) * (1.0 - rock)) * (1.0 - paint)) * 0.6);
-    float _e486 = rimOf(world_2.xz, alpine);
-    if (_e486 >= 1.0) {
+    Surface _e463 = canopy(world_2, _e20, metresPerPx_1, big, real, detail, linearRepeatMip, alpine);
+    float _e466 = alpine.treesM;
+    float paint = wood * metal::smoothstep(0.45, 0.92, away / _e466);
+    float _e474 = alpine.treeScale;
+    float between = (wood * metal::smoothstep(0.35, 2.5, metresPerPx_1 / _e474)) * 0.75;
+    metal::float3 _e484 = surface.albedo;
+    surface.albedo = metal::mix(_e484 * (1.0 - (wood * 0.6)), _e463.albedo, metal::max(paint, between));
+    metal::float3 _e495 = surface.normal;
+    surface.normal = metal::normalize(metal::mix(_e495, _e463.normal, paint));
+    float _e501 = surface.rough;
+    surface.rough = metal::max(_e501, paint);
+    float _e510 = real.aoStrength;
+    float open_1 = metal::clamp(1.0 - (((1.0 - lk.x) * 1.8) * _e510), 0.1, 1.0);
+    Surface _e517 = surface;
+    metal::float3 _e518 = lit(_e517, _e42, open_1, land, real);
+    rgb = _e518;
+    metal::float3 _e520 = rgb;
+    rgb = _e520 + ((((accent * full) * (1.0 - rock)) * (1.0 - paint)) * 0.6);
+    float _e532 = rimOf(world_2.xz, alpine);
+    if (_e532 >= 1.0) {
         metal::discard_fragment();
     }
-    metal::float3 _e489 = rgb;
-    metal::float3 _e492 = throughAir(_e489, world_2, full * 0.7, land, real, alpine);
-    metal::float4 _e493 = realToScreen(_e492, real);
-    return nearFragmentOutput { _e493 };
+    metal::float3 _e535 = rgb;
+    metal::float3 _e538 = throughAir(_e535, world_2, full * 0.7, land, real, alpine);
+    metal::float4 _e539 = realToScreen(_e538, real);
+    return nearFragmentOutput { _e539 };
 }
 
 
@@ -1682,23 +1844,24 @@ vertex treeVertexOutput treeVertex(
     metal::float3 _e44 = land.eye;
     float _e49 = alpine.treesM;
     float far_1 = metal::length(foot - _e44) / _e49;
-    float _e58 = rimOf(foot.xz, alpine);
-    float tall = ((static_cast<float>(tree.w >> 8u) * 0.15) * (1.0 - _e58)) * (1.0 - metal::smoothstep(0.5 + (seed * 0.38), 0.62 + (seed * 0.38), far_1));
+    float _e59 = alpine.treeScale;
+    float _e62 = rimOf(foot.xz, alpine);
+    float tall = (((static_cast<float>(tree.w >> 8u) * 0.15) * _e59) * (1.0 - _e62)) * (1.0 - metal::smoothstep(0.5 + (seed * 0.38), 0.62 + (seed * 0.38), far_1));
     float c_2 = metal::cos(seed * 40.0);
-    float s_2 = metal::sin(seed * 40.0);
-    metal::float3 turned = metal::float3((at.x * c_2) - (at.z * s_2), at.y, (at.x * s_2) + (at.z * c_2));
+    float s_3 = metal::sin(seed * 40.0);
+    metal::float3 turned = metal::float3((at.x * c_2) - (at.z * s_3), at.y, (at.x * s_3) + (at.z * c_2));
     out_1.world = foot + (((turned * metal::float3(0.85 + (seed * 0.4), 1.0, 0.85 + (seed * 0.4))) - metal::float3(0.0, 0.04, 0.0)) * tall);
-    metal::float4x4 _e115 = land.viewProj;
-    metal::float3 _e117 = out_1.world;
-    out_1.pos = _e115 * metal::float4(_e117, 1.0);
-    out_1.normal = metal::float3((outward.x * c_2) - (outward.y * s_2), 0.42, (outward.x * s_2) + (outward.y * c_2));
+    metal::float4x4 _e119 = land.viewProj;
+    metal::float3 _e121 = out_1.world;
+    out_1.pos = _e119 * metal::float4(_e121, 1.0);
+    out_1.normal = metal::float3((outward.x * c_2) - (outward.y * s_3), 0.42, (outward.x * s_3) + (outward.y * c_2));
     out_1.up = at.y;
     out_1.seed = seed;
-    float _e143 = alpine.halfM;
-    metal::float4 _e152 = light.sample(linearClamp, (foot.xz / metal::float2(2.0 * _e143)) + metal::float2(0.5), metal::level(0.0));
-    out_1.sunlight = _e152.x;
-    TreeOut _e154 = out_1;
-    const auto _tmp_1 = _e154;
+    float _e147 = alpine.halfM;
+    metal::float4 _e156 = light.sample(linearClamp, (foot.xz / metal::float2(2.0 * _e147)) + metal::float2(0.5), metal::level(0.0));
+    out_1.sunlight = _e156.x;
+    TreeOut _e158 = out_1;
+    const auto _tmp_1 = _e158;
     return treeVertexOutput { _tmp_1.pos, _tmp_1.world, _tmp_1.normal, _tmp_1.up, _tmp_1.seed, _tmp_1.sunlight };
 }
 
@@ -1749,12 +1912,13 @@ fragment treeFragmentOutput treeFragment(
 """#
         /// `AlpineParams` as the shaders read it.
         struct AlpineParams: UniformFloats {
-            var floats = [Float](repeating: 0, count: 5)
+            var floats = [Float](repeating: 0, count: 6)
             var halfM: Float { get { floats[0] } set { floats[0] = newValue } }
             var treesM: Float { get { floats[1] } set { floats[1] = newValue } }
             var hazeM: Float { get { floats[2] } set { floats[2] = newValue } }
             var treeBase: Float { get { floats[3] } set { floats[3] = newValue } }
-            var cut: Float { get { floats[4] } set { floats[4] = newValue } }
+            var treeScale: Float { get { floats[4] } set { floats[4] = newValue } }
+            var cut: Float { get { floats[5] } set { floats[5] = newValue } }
         }
     }
     enum AlpineShadow {
@@ -2135,8 +2299,12 @@ fragment grooveFragmentOutput grooveFragment(
     const GrooveOut in = { pos, varyings_1.local_5, varyings_1.length, varyings_1.speed };
     float halfM = groove.halfM;
     float dist = metal::length(metal::float2(in.local.x - metal::clamp(in.local.x, 0.0, in.length), in.local.y));
-    float g = metal::smoothstep(halfM, halfM * 0.7, dist);
-    float outline = metal::smoothstep(halfM * 1.5, halfM * 1.25, dist);
+    float _e18 = metal::fwidth(in.local.x);
+    float _e21 = metal::fwidth(in.local.y);
+    float texel = _e18 + _e21;
+    float soft = metal::max(halfM * 0.3, metal::min(texel, halfM * 0.8));
+    float g = metal::smoothstep(halfM, halfM - soft, dist);
+    float outline = metal::smoothstep(halfM * 1.5, (halfM * 1.5) - metal::max(halfM * 0.25, soft * 0.6), dist);
     return grooveFragmentOutput { metal::float4(g, outline, 0.0, outline * in.speed) };
 }
 """#

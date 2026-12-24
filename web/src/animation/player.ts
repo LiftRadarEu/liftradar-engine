@@ -14,6 +14,7 @@ import type {
   Recorder,
   ShotTuning,
 } from '../animation-api';
+import { dayLand, guessQuality } from './alpineLand.ts';
 import { createRig, fitDistance, type View } from './camera.ts';
 import { autoResize, type Day, type DayMeta, rgb } from './common.ts';
 import { raiseFlatLand, terrainSize } from './heights.ts';
@@ -278,19 +279,25 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
   control.onCleanup(motion.free);
   const { points, packed, viewYaw, duration } = motion;
   const jackets = ride === 'road' || ride === 'mountain' ? [rgb(LOOK.rides[ride].jacket)] : undefined;
-  const pines = mapLand
-    ? scatterProps(grid, points, mapLand.land, groundScale, pxM, viewYaw)
-    : scatterPines(
-        grid,
-        points,
-        lifts.paths,
-        groundScale,
-        pxM,
-        viewYaw,
-        meta.pistes?.length
-          ? { pistes: meta.pistes, centre: plan.centre, groundScale, pixelM: (2 * halfM) / LOOK.pistes.mapPx }
-          : undefined,
-      );
+  // The realistic map's land and forest are the alpine map's (docs/alpine-plan.md), its trees drawn with the land.
+  const alpine =
+    map === 'realistic' ? dayLand(grid, halfM, pxM, options.quality ?? guessQuality(), points, lifts.paths, pisteMap?.image) : undefined;
+  if (alpine) control.onCleanup(() => alpine.core.free());
+  const pines: Pine[] = alpine
+    ? []
+    : mapLand
+      ? scatterProps(grid, points, mapLand.land, groundScale, pxM, viewYaw)
+      : scatterPines(
+          grid,
+          points,
+          lifts.paths,
+          groundScale,
+          pxM,
+          viewYaw,
+          meta.pistes?.length
+            ? { pistes: meta.pistes, centre: plan.centre, groundScale, pixelM: (2 * halfM) / LOOK.pistes.mapPx }
+            : undefined,
+        );
   // Solid figures among the trees and houses; on the snow, the lift too. The fantasy map swaps each
   // for its counterpart: the hooded figure or the horse, firs and cottages, the rope lift.
   const fantasy = map === 'fantasy';
@@ -323,7 +330,9 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
     grid.heights,
     gridN,
     mapLand?.image ?? pisteMap?.image,
-    map === 'realistic' ? terrainLook(grid.heights, gridN, halfM, pines) : undefined,
+    // Every ski day's land has its shade, and its forest's floor; the alpine map paints the forest itself.
+    ride ? undefined : terrainLook(grid.heights, gridN, halfM, pines, LOOK.pines.floorPx * pxM),
+    alpine,
   );
   scene.setCables(lifts.cables);
   let swayTime = 0;

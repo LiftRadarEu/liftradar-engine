@@ -46,6 +46,14 @@ object Look {
             const val outline = 1.5
             const val fastKmh = 60.0
         }
+        object Forest {
+            const val from = 0.3
+            const val to = 0.38
+            val tint = listOf(0.72, 0.85, 0.89)
+            val hollow = listOf(0.8, 0.86, 0.96)
+            const val hollowFrom = 0.85
+            const val hollowTo = 0.5
+        }
         object Street {
             const val shade = 0.72
             const val lit = 1.06
@@ -149,10 +157,11 @@ object Look {
         const val sharedEdge = 0.9
     }
     object Pines {
-        const val count = 800.0
+        const val count = 1500.0
         const val treelineM = 1900.0
         const val sizePx = 12.0
         const val clearancePx = 10.0
+        const val floorPx = 40.0
     }
     object FantasyMap {
         val paper = Color(0xFFF3E7C9)
