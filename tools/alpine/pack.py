@@ -4,7 +4,9 @@
 
 heights-5/-10/-20.gz   the resort's square, metres between points (a viewer takes one: its quality's)
 cover-10/-20.gz        near: forest, bare ground, ice, water, 0-255 each (ESA WorldCover)
-meta.json              the frame, every file's size and points a side, and the credits
+meta.json              the frame, every file's name, size and points a side, and the credits
+
+A file's name ends in a hash of what's in it (heights-10.1a2b3c4d.gz), so it can be cached for good: only meta.json changes.
 
 With --horizon, the mountains round it too, FAR_KM across, and a wider square: far-60/-120.gz, farcover-60/-120.gz.
 
@@ -12,12 +14,14 @@ Heights: 0.1 m steps over `min`, u16, each less its neighbours' prediction (left
 the low bytes then the high ones, gzipped. Cover: the four planes one after another, gzipped.
 The square is laid out as the core's plan_resort does: linear in Mercator, centred on the outline's box.
 
-Needs numpy, pillow, rasterio, scipy. Terrain from Mapterhorn, cover from ESA WorldCover 2021.
+Needs numpy, pillow, pmtiles, rasterio, scipy. Terrain from Mapterhorn, cover from ESA WorldCover 2021. Mapterhorn asks
+for bulk reads from its PMTiles archives, not its tile server: only the parts wanted are read, close ones in one request.
 """
-import argparse, concurrent.futures, gzip, io, json, math, pathlib, urllib.request
+import argparse, concurrent.futures, functools, gzip, hashlib, io, json, math, pathlib, urllib.error, urllib.request
 import numpy as np
 import rasterio
 from PIL import Image
+from pmtiles.tile import Compression, deserialize_directory, deserialize_header, find_tile, zxy_to_tileid
 from rasterio.warp import Resampling, reproject
 from rasterio.transform import from_origin
 from scipy.ndimage import gaussian_filter, map_coordinates
@@ -28,7 +32,10 @@ HORIZON_MARGIN_M = 2500  # ...with --horizon
 FAR_KM = 64
 WIDE_M = 9000  # half a side; wider than this, no 5 m heights
 OUTLINES = "https://tiles.liftradar.eu/ski/v1/resorts.geojson"
-DEM = "https://tiles.mapterhorn.com/{z}/{x}/{y}.webp"
+DEM = "https://download.mapterhorn.com/{name}.pmtiles"
+DEM_PLANET_ZOOM = 12  # the planet's archive goes this deep; finer tiles are in one archive for each tile at zoom 6
+GAP = 256 * 1024  # tiles this close in an archive are read in one request
+MOST = 8 * 1024 * 1024  # ...of this size at most
 COVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{t}_Map.tif"
 CREDITS = [
     {"text": "Mapterhorn", "url": "https://mapterhorn.com/attribution"},
@@ -37,9 +44,14 @@ CREDITS = [
 ]
 
 
-def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (alpine pack builder)"})
-    return urllib.request.urlopen(request, timeout=60).read()
+def get(url, start=None, length=None):
+    headers = {"User-Agent": "Mozilla/5.0 (alpine pack builder)"}
+    if start is not None:
+        headers["Range"] = f"bytes={start}-{start + length - 1}"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
+        if start is not None and response.status != 206:
+            raise SystemExit(f"{url} doesn't answer with a part of the file")
+        return response.read()
 
 
 def points(c):
@@ -69,17 +81,95 @@ def frame(resort):
     return ((x0 + x1) / 2, (y0 + y1) / 2), scale, max(x1 - x0, y1 - y0) / 2 * scale
 
 
-def dem_tile(z, x, y):
-    """A tile's heights, 512 square; where the source has none this fine, its parent's, enlarged."""
-    try:
-        a = np.asarray(Image.open(io.BytesIO(get(DEM.format(z=z, x=x, y=y)))).convert("RGB")).astype(np.float64)
+class Archive:
+    """A PMTiles archive, read by parts: where each of its tiles is."""
+
+    def __init__(self, name):
+        self.url = DEM.format(name=name)
+        try:
+            start = get(self.url, 0, 16384)
+        except urllib.error.HTTPError as err:
+            if err.code != 404:
+                raise
+            self.root = []  # no land this fine there
+            return
+        self.leaves = {}
+        self.header = deserialize_header(start[:127])
+        if self.header["internal_compression"] != Compression.GZIP:
+            raise SystemExit(f"{self.url}: its directories aren't gzipped")
+        at, length = self.header["root_offset"], self.header["root_length"]
+        self.root = deserialize_directory(start[at:at + length])
+
+    def leaf(self, offset, length):
+        if offset not in self.leaves:
+            self.leaves[offset] = deserialize_directory(get(self.url, self.header["leaf_directory_offset"] + offset, length))
+        return self.leaves[offset]
+
+    def find(self, z, x, y):
+        """A tile's place in the file (offset, length), or None."""
+        directory, tile = self.root, zxy_to_tileid(z, x, y)
+        while entry := find_tile(directory, tile) if directory else None:
+            if entry.run_length:
+                return self.header["tile_data_offset"] + entry.offset, entry.length
+            directory = self.leaf(entry.offset, entry.length)
+        return None
+
+
+@functools.cache
+def archive(name):
+    return Archive(name)
+
+
+def dem_place(z, x, y):
+    """Where the tile's heights are: its archive and place there, and its zoom; its parent's where there's none this fine."""
+    while True:
+        k = z - 6
+        source = archive("planet" if z <= DEM_PLANET_ZOOM else f"6-{x >> k}-{y >> k}")
+        if place := source.find(z, x, y):
+            return source.url, place, z
+        if z <= 8:
+            raise SystemExit(f"no heights at {z}/{x}/{y}")
+        z, x, y = z - 1, x // 2, y // 2
+
+
+def read_places(places):
+    """The bytes at each (address, (offset, length)), those close to each other read together."""
+    runs = []
+    for url, (offset, length) in sorted(places):
+        last = runs[-1] if runs else None
+        if last and last[0] == url and offset - last[2] <= GAP and offset + length - last[1] <= MOST:
+            last[2] = max(last[2], offset + length)
+        else:
+            runs.append([url, offset, offset + length])
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        read = list(pool.map(lambda r: get(r[0], r[1], r[2] - r[1]), runs))
+    out = {}
+    for url, (offset, length) in places:
+        for (of, start, end), data in zip(runs, read):
+            if of == url and start <= offset and offset + length <= end:
+                out[url, (offset, length)] = data[offset - start:offset - start + length]
+                break
+    print(f"  {len(places)} tiles read in {len(runs)} requests, {sum(map(len, read)) / 1e6:.0f} MB")
+    return out
+
+
+def dem_tiles(ids):
+    """The tiles' heights, 512 square each; where the source has none this fine, its parent's part, enlarged."""
+    found = [dem_place(*i) for i in ids]
+    data = read_places({(url, place) for url, place, _ in found})
+
+    @functools.lru_cache(maxsize=16)
+    def decoded(url, place):
+        a = np.asarray(Image.open(io.BytesIO(data[url, place])).convert("RGB")).astype(np.float64)
         return a[..., 0] * 256 + a[..., 1] + a[..., 2] / 256 - 32768
-    except urllib.error.HTTPError as err:
-        if err.code != 404 or z <= 8:
-            raise
-        up = dem_tile(z - 1, x // 2, y // 2)
-        part = up[(y % 2) * 256:(y % 2) * 256 + 256, (x % 2) * 256:(x % 2) * 256 + 256]
-        return part.repeat(2, 0).repeat(2, 1)
+
+    out = []
+    for (z, x, y), (url, place, at) in zip(ids, found):
+        times = 2 ** (z - at)
+        part = 512 // times
+        row, column = (y % times) * part, (x % times) * part
+        out.append(decoded(url, place)[row:row + part, column:column + part].repeat(times, 0).repeat(times, 1))
+    return out
 
 
 def heights(centre, scale, half, n, z):
@@ -88,8 +178,7 @@ def heights(centre, scale, half, n, z):
     px, py = (centre[0] + axis) * size - 0.5, (centre[1] + axis) * size - 0.5
     x0, x1, y0, y1 = int(px[0] // 512), int((px[-1] + 2) // 512), int(py[0] // 512), int((py[-1] + 2) // 512)
     ids = [(z, x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        tiles = list(pool.map(lambda t: dem_tile(*t), ids))
+    tiles = dem_tiles(ids)
     across = x1 - x0 + 1
     land = np.vstack([np.hstack(tiles[r * across:(r + 1) * across]) for r in range(y1 - y0 + 1)])
     # Averaged down to the grid's step first, so ridges don't alias.
@@ -132,6 +221,15 @@ def cover(centre, scale, half, n):
     return out
 
 
+def write_pack(path, data):
+    """Writes `data` as `path`, its hash in the name, in place of the file's older versions."""
+    path = path.with_name(f"{path.stem}.{hashlib.sha256(data).hexdigest()[:8]}.gz")
+    for old in path.parent.glob(f"{path.name.split('.')[0]}.*gz"):
+        old.unlink()
+    path.write_bytes(data)
+    return path.name
+
+
 def write_heights(path, h):
     low = float(np.floor(h.min()))
     q = np.round((h - low) * 10).astype(np.int64)
@@ -140,14 +238,12 @@ def write_heights(path, h):
     p[0, 1:], p[1:, 0] = q[0, :-1], q[:-1, 0]
     d = ((q - p) & 0xFFFF).astype(np.uint16).ravel()
     data = gzip.compress((d & 255).astype(np.uint8).tobytes() + (d >> 8).astype(np.uint8).tobytes(), 9, mtime=0)
-    path.write_bytes(data)
-    return {"file": path.name, "n": h.shape[0], "min": low, "bytes": len(data)}
+    return {"file": write_pack(path, data), "n": h.shape[0], "min": low, "bytes": len(data)}
 
 
 def write_cover(path, c):
     data = gzip.compress(np.round(np.clip(c, 0, 1) * 255).astype(np.uint8).tobytes(), 9, mtime=0)
-    path.write_bytes(data)
-    return {"file": path.name, "n": c.shape[1], "bytes": len(data)}
+    return {"file": write_pack(path, data), "n": c.shape[1], "bytes": len(data)}
 
 
 def add_horizon(out, meta, centre, scale):
