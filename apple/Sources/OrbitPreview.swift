@@ -23,6 +23,9 @@ struct OrbitPreview: UIViewRepresentable {
     var onMove: (() -> Void)?
     /// The huts and restaurants on the picture, whenever they change or move, on the main thread.
     var onFood: (([ScreenLabel]) -> Void)?
+    /// The alpine map is slow here even with the least of it drawn: the quality to load the next time, on the main
+    /// thread. Not called at the lowest.
+    var onSlow: ((AlpineQuality) -> Void)?
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         /// What two fingers are doing, once they've moved enough to tell: tipping the view (both up or down,
@@ -179,6 +182,8 @@ struct OrbitPreview: UIViewRepresentable {
         view.colorPixelFormat = .bgra8Unorm
         view.preferredFramesPerSecond = Self.movingFps
         view.isMultipleTouchEnabled = true
+        let info = scene.alpine()?.info()
+        if let info { view.mostScale = CGFloat(info.dpr) }
         let c = context.coordinator
         let names = MapLabelsView(frame: view.bounds)
         names.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -189,13 +194,15 @@ struct OrbitPreview: UIViewRepresentable {
         if let device = view.device {
             var drawn = false
             let onDrawn = onDrawn
+            let onSlow = onSlow
             let scene = scene
             DispatchQueue.global(qos: .userInitiated).async { [weak c, weak view, weak names] in
                 guard c != nil, view != nil else { return }
                 let renderer = DayRenderer(scene: scene, device: device) { [weak c, weak names, weak view] f in
                     // While the camera stands still only the chairs go round: stillFps is smooth enough for them
                     // (Frame's still), till a finger or a glide moves it.
-                    let fps = f.still ? Self.stillFps : Self.movingFps
+                    // Nor while there's forest still to plant.
+                    let fps = f.still && c?.renderer?.alpine?.growing != true ? Self.stillFps : Self.movingFps
                     if let view, view.preferredFramesPerSecond != fps {
                         if Thread.isMainThread { view.preferredFramesPerSecond = fps } else { DispatchQueue.main.async { view.preferredFramesPerSecond = fps } }
                     }
@@ -214,6 +221,14 @@ struct OrbitPreview: UIViewRepresentable {
                     guard !drawn else { return }
                     drawn = true
                     DispatchQueue.main.async { onDrawn?() }
+                }
+                if let info, let less = alpineQualityBelow(quality: info.quality) {
+                    var told = false
+                    renderer?.onPace = { found in
+                        guard found.tooMuch, !told else { return }
+                        told = true
+                        onSlow?(less)
+                    }
                 }
                 DispatchQueue.main.async {
                     guard let c, let view else { return }
@@ -263,11 +278,14 @@ struct OrbitPreview: UIViewRepresentable {
 final class KeyedMTKView: MTKView {
     var scene: Scene?
     var onMove: (() -> Void)?
+    /// Pixels a point to draw at, at most: the alpine map's quality asks for fewer than the screen has.
+    var mostScale = CGFloat.infinity
 
     override var canBecomeFirstResponder: Bool { true }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if let window { contentScaleFactor = min(window.screen.nativeScale, mostScale) }
         if window != nil { becomeFirstResponder() }
     }
 

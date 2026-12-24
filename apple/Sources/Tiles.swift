@@ -43,6 +43,55 @@ enum Tiles {
         }
     }
 
+    /// The resort's terrain pack at `quality`, handed to `loader` before its `prepare`: true once all of it is in, and
+    /// the land is the pack's; false without one (or without a signal), and the resort is drawn from elevation tiles.
+    /// Its files are kept in `cacheDirectory` with the tiles, under the names `kept` hears (to keep them offline); their
+    /// addresses have their contents' hash, so only meta.json is asked for again, its copy used when that fails.
+    static func terrain(_ loader: ResortLoader, quality: AlpineQuality, kept: (String) -> Void = { _ in }) async -> Bool {
+        let address = loader.terrainMetaUrl()
+        let copy = cached(address)
+        var meta: Data?
+        if let (data, status) = try? await fetch(address, timeout: tileTimeout) {
+            if status == 404 { return false }
+            if (200..<300).contains(status) {
+                meta = data
+                keep(data, copy)
+            }
+        }
+        guard let meta = meta ?? copy.flatMap({ try? Data(contentsOf: $0) }) else { return false }
+        let files = loader.terrainFiles(meta: String(decoding: meta, as: UTF8.self), quality: quality)
+        guard !files.isEmpty else { return false }
+        kept(cacheName(address))
+        for file in files { kept(cacheName(file.url)) }
+        return await withTaskGroup(of: Bool.self) { group in
+            for file in files {
+                group.addTask {
+                    let copy = cached(file.url)
+                    if let copy, let data = try? Data(contentsOf: copy), loader.provideTerrain(name: file.name, data: data) { return true }
+                    guard let (data, status) = try? await fetch(file.url, timeout: 4 * tileTimeout), (200..<300).contains(status),
+                          loader.provideTerrain(name: file.name, data: data)
+                    else { return false }
+                    keep(data, copy)
+                    return true
+                }
+            }
+            return await group.reduce(true) { $0 && $1 }
+        }
+    }
+
+    /// The name a file is kept under in `cacheDirectory`.
+    static func cacheName(_ url: String) -> String {
+        url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "/", with: "_")
+    }
+
+    private static func cached(_ url: String) -> URL? { cacheDirectory?.appendingPathComponent(cacheName(url)) }
+
+    private static func keep(_ data: Data, _ file: URL?) {
+        guard let file else { return }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
+    }
+
     static func fetch(_ url: String, timeout: TimeInterval) async throws -> (Data, Int) {
         guard let url = URL(string: url) else { throw Failure.tiles }
         var request = URLRequest(url: url)
@@ -61,17 +110,14 @@ enum Tiles {
 
     /// A PNG's pixels as RGBA, exactly as stored: heights are coded in them, so no color management.
     static func png(_ url: String) async throws -> Data? {
-        let kept = cacheDirectory.map { $0.appendingPathComponent(url.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "/", with: "_")) }
+        let kept = cached(url)
         var data: Data
         if let kept, let cached = try? Data(contentsOf: kept) {
             data = cached
         } else {
             guard let (fetched, status) = try? await fetch(url, timeout: tileTimeout), (200..<300).contains(status) else { return nil }
             data = fetched
-            if let kept {
-                try? FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? fetched.write(to: kept, options: .atomic)
-            }
+            keep(fetched, kept)
         }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
