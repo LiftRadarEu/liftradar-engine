@@ -217,6 +217,33 @@ def heights(centre, scale, half, n, z):
     return map_coordinates(land, [yy, xx], order=1)
 
 
+def grid_of(land):
+    """The metres between a coarse survey's own points, where they show in land at 5 m as ribs in low light; None where not.
+
+    Between its points such a survey is drawn straight, so the slope breaks at each: a period stands out in the slope's change.
+    """
+    h = gaussian_filter(land, 0.7)[::2, ::2]
+    found = (0, 0)
+    for lines in (h, h.T):
+        bend = np.diff(lines, 2, axis=1)
+        bend -= bend.mean(1, keepdims=True)
+        power = (np.abs(np.fft.rfft(bend * np.hanning(bend.shape[1]), axis=1)) ** 2).mean(0)
+        often = np.fft.rfftfreq(bend.shape[1], 10)
+        band = (often > 1 / 60) & (often < 1 / 21)
+        found = max(found, (power[band].max() / np.median(power[band]), 1 / often[band][power[band].argmax()]))
+    # Past 45 m it's the land itself that's wavier.
+    return found[1] if found[0] > 6 and found[1] < 45 else None
+
+
+def ribless(land):
+    """land at 5 m, a coarse survey's ribs smoothed out: gr/parnassos (30 m) looked like corduroy."""
+    metres = grid_of(land)
+    if not metres:
+        return land
+    print(f"  a survey of {metres:.0f} m, smoothed")
+    return gaussian_filter(land, 0.45 * metres / 5)
+
+
 def mend(land, centre, scale, half, faults=FAULTS):
     """The surveys' faults filled in from the land round them."""
     n = len(land)
@@ -315,7 +342,7 @@ def build(resort, folder, horizon=False):
     # A whole number of 40 m, so every step (5, 10, 20) lands on the same corners.
     half = math.ceil((box + (HORIZON_MARGIN_M if horizon else MARGIN_M)) / 40) * 40
     print(f"{resort}: {2 * half / 1000:.1f} km a side")
-    fine = mend(heights(centre, scale, half, 2 * half // 5 + 1, 14), centre, scale, half)
+    fine = ribless(mend(heights(centre, scale, half, 2 * half // 5 + 1, 14), centre, scale, half))
     meta = {"v": 1, "resort": resort, "halfM": half, "marginM": half - box, "box": around, "credits": CREDITS}
     smooth = {5: fine, 10: gaussian_filter(fine, 0.7)[::2, ::2], 20: gaussian_filter(fine, 1.4)[::4, ::4]}
     # A wide resort at 5 m would be over 10 MB: its light is as fine as its grid.
