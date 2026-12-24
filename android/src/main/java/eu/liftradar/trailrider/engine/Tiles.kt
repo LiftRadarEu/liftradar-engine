@@ -4,12 +4,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import eu.liftradar.trailrider.core.AlpineQuality
 import eu.liftradar.trailrider.core.ResortLoader
+import eu.liftradar.trailrider.core.TerrainFile
 import eu.liftradar.trailrider.core.TileRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -54,31 +60,98 @@ object Tiles {
         }
     }
 
+    /** How long a newer pack, or one at this quality, is waited for when the phone has a copy at another. */
+    const val PACK_WAIT_MS = 4_000L
+
+    /** What goes on after a map has started from its copy. */
+    private val behind = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /** The resort's terrain pack at `quality`, handed to `loader` before its `prepare`: true once all of it is in, and
      *  the land is the pack's; false without one (or without a signal), and the resort is drawn from elevation tiles.
-     *  Its files are kept in `cacheDir` with the tiles, under the names `kept` hears (to keep them offline); their
-     *  addresses have their contents' hash, so only meta.json is asked for again, its copy used when that fails.
-     *  Call it off the main thread. */
+     *  Its files are kept in `cacheDir` with the tiles, under the names `kept` hears (to keep them offline).
+     *  Call it off the main thread.
+     *
+     *  A copy that's all there is used at once, and whether there's a newer pack asked meanwhile: that one is kept beside
+     *  it, its meta.json as `.next` once all its files are in, and used the next time. A copy at another quality only
+     *  waits [PACK_WAIT_MS] for this one. A pack is only ever the files one meta.json names, whose names have their
+     *  contents' hash, so two are never mixed. */
     suspend fun terrain(loader: ResortLoader, quality: AlpineQuality, kept: (String) -> Unit = {}): Boolean {
         val address = loader.terrainMetaUrl()
-        val copy = cached(address)
-        val fetched = fetch(address, TILE_TIMEOUT_MS)
-        if (fetched?.first == HttpURLConnection.HTTP_NOT_FOUND) return false
-        val meta = fetched?.second?.also { keep(it, copy) } ?: read(copy) ?: return false
+        val current = cached(address)
+        val next = cached("$address.next")
+        fun stand(at: AlpineQuality): Boolean {
+            for (file in listOf(next, current)) {
+                val meta = read(file) ?: continue
+                val files = copies(loader, meta, at) ?: continue
+                if (!files.all { read(cached(it.url))?.let { data -> loader.provideTerrain(it.name, data) } == true }) continue
+                if (file == next) {
+                    keep(meta, current)
+                    next?.delete()
+                }
+                kept(cacheName(address))
+                files.forEach { kept(cacheName(it.url)) }
+                return true
+            }
+            return false
+        }
+        val beside = loader.afresh()
+        fun renewing() = behind.launch { runCatching { renew(beside, address, quality) } }
+        if (stand(quality)) {
+            renewing()
+            return true
+        }
+        val others = listOf(AlpineQuality.MEDIUM, AlpineQuality.LOW, AlpineQuality.HIGH).filter { other ->
+            other != quality && listOf(next, current).any { file -> read(file)?.let { copies(loader, it, other) } != null }
+        }
+        if (others.isNotEmpty()) {
+            val renewed = renewing()
+            withTimeoutOrNull(PACK_WAIT_MS) { renewed.join() }
+            if (stand(quality) || others.any { stand(it) }) return true
+        }
+
+        val (status, meta) = fetch(address, TILE_TIMEOUT_MS) ?: return false
+        if (status == HttpURLConnection.HTTP_NOT_FOUND) forget(address)
+        if (meta == null) return false
         val files = loader.terrainFiles(meta.decodeToString(), quality)
-        if (files.isEmpty()) return false
+        if (!provide(loader, files)) return false
+        keep(meta, current)
+        next?.delete()
         kept(cacheName(address))
         files.forEach { kept(cacheName(it.url)) }
-        return coroutineScope {
-            files.map { file ->
-                async {
-                    val at = cached(file.url)
-                    if (read(at)?.let { loader.provideTerrain(file.name, it) } == true) return@async true
-                    val data = fetch(file.url, 4 * TILE_TIMEOUT_MS)?.second ?: return@async false
-                    loader.provideTerrain(file.name, data).also { if (it) keep(data, at) }
-                }
-            }.awaitAll().all { it }
-        }
+        return true
+    }
+
+    /** The pack as it is on the server now, at `quality`, kept for the next time: under `.next` when it's another than
+     *  the one kept, once all its files are in. Read by a loader of its own. */
+    private suspend fun renew(loader: ResortLoader, address: String, quality: AlpineQuality) {
+        val (status, meta) = fetch(address, TILE_TIMEOUT_MS) ?: return
+        if (status == HttpURLConnection.HTTP_NOT_FOUND) forget(address)
+        if (meta == null) return
+        if (copies(loader, meta, quality) == null && !provide(loader, loader.terrainFiles(meta.decodeToString(), quality))) return
+        val next = cached("$address.next")
+        if (read(cached(address))?.contentEquals(meta) == true) next?.delete() else keep(meta, next)
+    }
+
+    /** The files of the pack `meta` describes, at `quality`; null when any isn't on the phone. */
+    private fun copies(loader: ResortLoader, meta: ByteArray, quality: AlpineQuality): List<TerrainFile>? =
+        loader.terrainFiles(meta.decodeToString(), quality).takeIf { files -> files.isNotEmpty() && files.all { cached(it.url)?.exists() == true } }
+
+    /** `files` handed to `loader`, from their copies or fetched and kept; false without any one of them, or with none. */
+    private suspend fun provide(loader: ResortLoader, files: List<TerrainFile>): Boolean = files.isNotEmpty() && coroutineScope {
+        files.map { file ->
+            async {
+                val at = cached(file.url)
+                if (read(at)?.let { loader.provideTerrain(file.name, it) } == true) return@async true
+                val data = fetch(file.url, 4 * TILE_TIMEOUT_MS)?.second ?: return@async false
+                loader.provideTerrain(file.name, data).also { if (it) keep(data, at) }
+            }
+        }.awaitAll().all { it }
+    }
+
+    /** The server has no pack for the resort any more: its copy isn't used either. */
+    private fun forget(address: String) {
+        cached(address)?.delete()
+        cached("$address.next")?.delete()
     }
 
     /** The name a file is kept under in `cacheDir`. */
@@ -92,9 +165,10 @@ object Tiles {
         if (file == null) return
         runCatching {
             file.parentFile?.mkdirs()
-            val tmp = java.io.File(file.path + ".tmp")
+            // One of its own: two may be writing the same file.
+            val tmp = java.io.File.createTempFile(file.name, ".tmp", file.parentFile)
             tmp.writeBytes(data)
-            tmp.renameTo(file)
+            if (!tmp.renameTo(file)) tmp.delete()
         }
     }
 

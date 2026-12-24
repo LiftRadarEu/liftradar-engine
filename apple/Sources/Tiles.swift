@@ -43,27 +43,89 @@ enum Tiles {
         }
     }
 
+    /// How long a newer pack, or one at this quality, is waited for when the phone has a copy at another.
+    static let packWait: TimeInterval = 4
+
     /// The resort's terrain pack at `quality`, handed to `loader` before its `prepare`: true once all of it is in, and
     /// the land is the pack's; false without one (or without a signal), and the resort is drawn from elevation tiles.
-    /// Its files are kept in `cacheDirectory` with the tiles, under the names `kept` hears (to keep them offline); their
-    /// addresses have their contents' hash, so only meta.json is asked for again, its copy used when that fails.
+    /// Its files are kept in `cacheDirectory` with the tiles, under the names `kept` hears (to keep them offline).
+    ///
+    /// A copy that's all there is used at once, and whether there's a newer pack asked meanwhile: that one is kept beside
+    /// it, its meta.json as `.next` once all its files are in, and used the next time. A copy at another quality only
+    /// waits `packWait` for this one. A pack is only ever the files one meta.json names, whose names have their contents'
+    /// hash, so two are never mixed.
     static func terrain(_ loader: ResortLoader, quality: AlpineQuality, kept: (String) -> Void = { _ in }) async -> Bool {
         let address = loader.terrainMetaUrl()
-        let copy = cached(address)
-        var meta: Data?
-        if let (data, status) = try? await fetch(address, timeout: tileTimeout) {
-            if status == 404 { return false }
-            if (200..<300).contains(status) {
-                meta = data
-                keep(data, copy)
+        let (current, next) = (cached(address), cached(address + ".next"))
+        func stand(at quality: AlpineQuality) -> Bool {
+            for meta in [next, current] {
+                guard let meta, let data = try? Data(contentsOf: meta), let files = copies(loader, data, quality),
+                      files.allSatisfy({ file, copy in (try? Data(contentsOf: copy)).map { loader.provideTerrain(name: file.name, data: $0) } ?? false })
+                else { continue }
+                if meta == next {
+                    keep(data, current)
+                    remove(next)
+                }
+                kept(cacheName(address))
+                for (file, _) in files { kept(cacheName(file.url)) }
+                return true
+            }
+            return false
+        }
+        let beside = loader.afresh()
+        if stand(at: quality) {
+            Task.detached(priority: .utility) { await renew(beside, address, quality) }
+            return true
+        }
+        let others = [AlpineQuality.medium, .low, .high].filter { other in
+            other != quality && [next, current].contains { meta in
+                meta.flatMap { try? Data(contentsOf: $0) }.flatMap { copies(loader, $0, other) } != nil
             }
         }
-        guard let meta = meta ?? copy.flatMap({ try? Data(contentsOf: $0) }) else { return false }
+        if !others.isEmpty {
+            let renewing = Task.detached { await renew(beside, address, quality) }
+            await wait(for: renewing, atMost: packWait)
+            if stand(at: quality) || others.contains(where: stand) { return true }
+        }
+
+        guard let (meta, status) = try? await fetch(address, timeout: tileTimeout) else { return false }
+        if status == 404 { forget(address) }
+        guard (200..<300).contains(status) else { return false }
         let files = loader.terrainFiles(meta: String(decoding: meta, as: UTF8.self), quality: quality)
-        guard !files.isEmpty else { return false }
+        guard await provide(loader, files) else { return false }
+        keep(meta, current)
+        remove(next)
         kept(cacheName(address))
         for file in files { kept(cacheName(file.url)) }
-        return await withTaskGroup(of: Bool.self) { group in
+        return true
+    }
+
+    /// The pack as it is on the server now, at `quality`, kept for the next time: under `.next` when it's another than
+    /// the one kept, once all its files are in. Read by a loader of its own.
+    private static func renew(_ loader: ResortLoader, _ address: String, _ quality: AlpineQuality) async {
+        guard let (meta, status) = try? await fetch(address, timeout: tileTimeout) else { return }
+        if status == 404 { forget(address) }
+        guard (200..<300).contains(status) else { return }
+        if copies(loader, meta, quality) == nil {
+            let files = loader.terrainFiles(meta: String(decoding: meta, as: UTF8.self), quality: quality)
+            guard await provide(loader, files) else { return }
+        }
+        let (current, next) = (cached(address), cached(address + ".next"))
+        if let current, (try? Data(contentsOf: current)) == meta { remove(next) } else { keep(meta, next) }
+    }
+
+    /// The files of the pack `meta` describes, at `quality`, with their copies; nil when any isn't on the phone.
+    private static func copies(_ loader: ResortLoader, _ meta: Data, _ quality: AlpineQuality) -> [(TerrainFile, URL)]? {
+        let files = loader.terrainFiles(meta: String(decoding: meta, as: UTF8.self), quality: quality)
+        let there = files.compactMap { file in
+            cached(file.url).flatMap { FileManager.default.fileExists(atPath: $0.path) ? (file, $0) : nil }
+        }
+        return files.isEmpty || there.count < files.count ? nil : there
+    }
+
+    /// `files` handed to `loader`, from their copies or fetched and kept; false without any one of them, or with none.
+    private static func provide(_ loader: ResortLoader, _ files: [TerrainFile]) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
             for file in files {
                 group.addTask {
                     let copy = cached(file.url)
@@ -75,8 +137,23 @@ enum Tiles {
                     return true
                 }
             }
-            return await group.reduce(true) { $0 && $1 }
+            return await group.reduce(!files.isEmpty) { $0 && $1 }
         }
+    }
+
+    /// The server has no pack for the resort any more: its copy isn't used either.
+    private static func forget(_ address: String) {
+        remove(cached(address))
+        remove(cached(address + ".next"))
+    }
+
+    /// Till `task` is done, or `seconds` have gone by: the task goes on.
+    private static func wait(for task: Task<Void, Never>, atMost seconds: TimeInterval) async {
+        let (first, end) = AsyncStream.makeStream(of: Void.self)
+        Task { await task.value; end.finish() }
+        let clock = Task { try? await Task.sleep(for: .seconds(seconds)); end.finish() }
+        for await _ in first {}
+        clock.cancel()
     }
 
     /// The name a file is kept under in `cacheDirectory`.
@@ -90,6 +167,10 @@ enum Tiles {
         guard let file else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
+    }
+
+    private static func remove(_ file: URL?) {
+        if let file { try? FileManager.default.removeItem(at: file) }
     }
 
     static func fetch(_ url: String, timeout: TimeInterval) async throws -> (Data, Int) {

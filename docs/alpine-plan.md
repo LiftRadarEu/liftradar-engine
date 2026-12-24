@@ -73,6 +73,10 @@ What `trailrider-ffi` gives (all of it before `ResortLoader.prepare`):
 
 `Tiles.terrain(loader, quality, kept)` does steps 1 to 3 on both, with the files kept in `Tiles.cacheDirectory` (iPhone)
 or `Tiles.cacheDir` (Android).
+A copy that's all there is used at once, whatever the network does; a newer pack is fetched meanwhile, by a loader of its
+own (`afresh`), and used the next time. Its `meta.json` waits beside the old one as `meta.json.next`, written once all its
+files are in, so a pack half fetched is never used, nor two mixed. With a copy at another quality only, this quality is
+waited for 4 s, then the copy is used. A 404 takes the copy's `meta.json` away.
 
 What an app changes when it takes the release:
 

@@ -77,6 +77,11 @@ impl ResortLoader {
         self.place.name.clone()
     }
 
+    /// The same resort with nothing given yet: for a newer pack's files to be read without touching the ones given here.
+    pub fn afresh(&self) -> Arc<ResortLoader> {
+        Arc::new(ResortLoader { place: self.place.clone(), pack: Mutex::new(None), prepared: Mutex::new(None) })
+    }
+
     /// Where its terrain pack is described: fetch it for the alpine map and hand it to `terrain_files`; a 404 for a
     /// resort that has none.
     pub fn terrain_meta_url(&self) -> String {
