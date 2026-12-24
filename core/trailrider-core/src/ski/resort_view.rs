@@ -21,6 +21,10 @@ pub struct ResortPlace {
     pub id: String,
     pub name: String,
     pub outline: Vec<Point2>,
+    /// The box (west, south, east, north) its land goes round, instead of the outline's own: a terrain pack's, made
+    /// for the outline of its day, which the tiles' weekly build may have changed since.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub land_box: Option<[f64; 4]>,
 }
 
 /// The resort `lr` in resorts.geojson's text, if it's there with an outline; its name is its
@@ -49,7 +53,7 @@ pub fn find_resort(resorts: &str, lr: &str) -> Result<Option<ResortPlace>, serde
     }
     let properties = &feature["properties"];
     let name = properties["name"].as_str().or_else(|| properties["areas"][0].as_str()).unwrap_or(lr).to_owned();
-    Ok(Some(ResortPlace { id: lr.to_owned(), name, outline }))
+    Ok(Some(ResortPlace { id: lr.to_owned(), name, outline, land_box: None }))
 }
 
 /// The zoom-10 ski tiles under an outline's box, column by column.
@@ -181,7 +185,10 @@ impl ResortView {
 /// The resort at `place` on the tiles' data, `margin_m` of land around its outline: its lifts as a
 /// day's resort has them (lifts_of_resort) and its pistes. None for an outline with no points.
 pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option<ResortView> {
-    let land = plan_resort(&place.outline, margin_m)?;
+    let land = match place.land_box {
+        Some([west, south, east, north]) if !place.outline.is_empty() => plan_resort(&[[west, south], [east, north]], margin_m)?,
+        _ => plan_resort(&place.outline, margin_m)?,
+    };
     let frame = Frame::at(land.origin, land.unit_m, land.lat);
     let (lifts, twins) = lifts_and_info_of_resort(data, &place.id, &frame);
     let (lifts, lift_info) = lifts.into_iter().unzip();

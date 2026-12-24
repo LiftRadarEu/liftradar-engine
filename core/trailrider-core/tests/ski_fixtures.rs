@@ -95,4 +95,16 @@ fn sees(lr: &str) {
     let data = SkiData::merge(meta["attribution"].as_str().unwrap(), &tiles).unwrap();
     let view = resort_view(&data, &place, look().resort.margin_m).unwrap();
     matches(&format!("{lr} view"), &to_json!(view), &json(&dir.join("view.json")));
+
+    // With a terrain pack's box the land stays where the pack was made, however the outline has changed since, and
+    // everything on it keeps its place on the earth.
+    let fold = |k: usize, f: fn(f64, f64) -> f64| place.outline.iter().map(|p| p[k]).fold(place.outline[0][k], f);
+    let land_box = Some([fold(0, f64::min), fold(1, f64::min), fold(0, f64::max), fold(1, f64::max)]);
+    let mut grown = place.clone();
+    grown.outline.push([place.outline[0][0] + 0.05, place.outline[0][1] + 0.05]);
+    assert_ne!(resort_view(&data, &grown, look().resort.margin_m).unwrap().land, view.land, "{lr}: the outline moves the land");
+    grown.land_box = land_box;
+    let pinned = resort_view(&data, &grown, look().resort.margin_m).unwrap();
+    assert_eq!(pinned.land, view.land, "{lr}: the box holds it");
+    assert_eq!(pinned.lifts, view.lifts, "{lr}: and its lifts");
 }

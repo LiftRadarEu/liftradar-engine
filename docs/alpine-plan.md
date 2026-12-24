@@ -8,6 +8,9 @@ no pack is drawn as before.
   format). Heights from Mapterhorn's PMTiles archives, read by parts as `pmtiles extract` does (they ask that of bulk
   downloads, not tile by tile), forest, bare ground and ice from ESA WorldCover 2021. Not in git. `--horizon` adds the mountains
   round it for 64 km (over 1 MB more, and slower to load); the viewer draws them when a pack has them.
+- **Its place**: a pack keeps the box of the outline it was made for (`box`), and the core plans the land on that
+  (`ResortPlace::land_box`), not on the tiles' outline of today: their weekly build changes outlines, and the mountains
+  would slide under the pistes. `pack.py --all` makes the missing packs, and again those whose outline moved over 300 m.
 - **Loading**: `web/src/animation/alpineLand.ts`. `TIERS` says what each quality (`high`, `medium`, `low`) loads and
   draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
   then, on the next visit, the quality below.
