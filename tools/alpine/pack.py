@@ -27,6 +27,7 @@ from PIL import Image
 from pmtiles.tile import Compression, deserialize_directory, deserialize_header, find_tile, zxy_to_tileid
 from rasterio.warp import Resampling, reproject
 from rasterio.transform import from_origin
+from scipy.interpolate import griddata
 from scipy.ndimage import gaussian_filter, map_coordinates
 
 EARTH = 40075016.686
@@ -41,6 +42,19 @@ DEM_PLANET_ZOOM = 12  # the planet's archive goes this deep; finer tiles are in 
 GAP = 256 * 1024  # tiles this close in an archive are read in one request
 MOST = 8 * 1024 * 1024  # ...of this size at most
 COVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{t}_Map.tif"
+# Faults in the surveys themselves, too deep or tall for their width to be land: from and to (lon, lat), metres round that line.
+# Found by comparing every pack with Copernicus GLO-30 and Terrain Tiles; mended from the land round them.
+FAULTS = [
+    ((12.08921, 46.68695), (12.08921, 46.68695), 60),  # a hole, 490 m: Dolomites
+    ((5.94298, 60.41535), (5.94298, 60.41535), 60),  # a hole, 310 m: Eikedalen
+    ((6.55839, 45.23674), (6.55839, 45.23674), 90),  # a hole, 510 m: Val Thorens
+    ((6.56356, 45.24214), (6.56356, 45.24214), 60),  # a hole, 130 m: Val Thorens
+    ((6.57007, 45.24614), (6.57007, 45.24614), 60),  # a hole, 100 m: Val Thorens
+    ((6.46986, 45.31712), (6.46986, 45.31712), 80),  # a ring, 90 m: Les Menuires
+    ((11.52644, 46.32755), (11.53346, 46.32742), 45),  # a trench, 170 m: Val di Fiemme
+    ((11.25162, 45.94707), (11.25744, 45.94648), 75),  # a wedge, 100 m: Lavarone
+    ((6.13427, 44.97133), (6.13427, 44.97133), 130),  # a block, 490 m: Les 2 Alpes
+]
 CREDITS = [
     {"text": "Mapterhorn", "url": "https://mapterhorn.com/attribution"},
     {"text": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
@@ -203,6 +217,33 @@ def heights(centre, scale, half, n, z):
     return map_coordinates(land, [yy, xx], order=1)
 
 
+def mend(land, centre, scale, half, faults=FAULTS):
+    """The surveys' faults filled in from the land round them."""
+    n = len(land)
+    step = 2 * half / (n - 1)
+    for start, end, radius in faults:
+        (ax, ay), (bx, by) = (((m[0] - centre[0]) * scale, (m[1] - centre[1]) * scale) for m in (merc(*start), merc(*end)))
+        rim = radius + 4 * step
+        x0, x1, y0, y1 = (math.floor((v + half) / step) for v in (min(ax, bx) - rim, max(ax, bx) + rim, min(ay, by) - rim, max(ay, by) + rim))
+        x0, x1, y0, y1 = max(x0, 0), min(x1 + 2, n), max(y0, 0), min(y1 + 2, n)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1] * step - half
+        dx, dy = bx - ax, by - ay
+        along = np.clip(((xx - ax) * dx + (yy - ay) * dy) / max(dx * dx + dy * dy, 1e-9), 0, 1)
+        away = np.hypot(xx - ax - along * dx, yy - ay - along * dy)
+        bad, known = away < radius, (away >= radius) & (away < rim)
+        if not bad.any() or not known.any():
+            continue
+        at, z = np.column_stack([yy[known], xx[known]]), land[y0:y1, x0:x1][known]
+        filled = griddata(at, z, (yy[bad], xx[bad]), method="linear")
+        # Outside the rim's hull, at the square's edge: the nearest of it.
+        nearest = griddata(at, z, (yy[bad], xx[bad]), method="nearest")
+        land[y0:y1, x0:x1][bad] = np.where(np.isnan(filled), nearest, filled)
+        print(f"  a fault mended at {start[1]}, {start[0]}")
+    return land
+
+
 def cover(centre, scale, half, n):
     """Forest, bare ground, ice and water over the square, the share of each cell, 0-1."""
     side = 2 * half / scale * EARTH
@@ -274,7 +315,7 @@ def build(resort, folder, horizon=False):
     # A whole number of 40 m, so every step (5, 10, 20) lands on the same corners.
     half = math.ceil((box + (HORIZON_MARGIN_M if horizon else MARGIN_M)) / 40) * 40
     print(f"{resort}: {2 * half / 1000:.1f} km a side")
-    fine = heights(centre, scale, half, 2 * half // 5 + 1, 14)
+    fine = mend(heights(centre, scale, half, 2 * half // 5 + 1, 14), centre, scale, half)
     meta = {"v": 1, "resort": resort, "halfM": half, "marginM": half - box, "box": around, "credits": CREDITS}
     smooth = {5: fine, 10: gaussian_filter(fine, 0.7)[::2, ::2], 20: gaussian_filter(fine, 1.4)[::4, ::4]}
     # A wide resort at 5 m would be over 10 MB: its light is as fine as its grid.
@@ -288,6 +329,11 @@ def build(resort, folder, horizon=False):
         meta["farHalfM"] = FAR_KM * 500
         wide = add_horizon(out, meta, centre, scale)
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
+    # An earlier pack's files, under their old hashes.
+    named = {x["file"] for group in ("heights", "cover", "far", "farCover") for x in meta.get(group, {}).values()}
+    for old in out.glob("*.gz"):
+        if old.name not in named:
+            old.unlink()
     for k, name in enumerate(["forest", "bare", "ice", "water"]):
         print(f"  {name}: {near[k].mean():.0%} near" + (f", {wide[k].mean():.0%} far" if horizon else ""))
     for group in ("heights", "cover", "far", "farCover"):
