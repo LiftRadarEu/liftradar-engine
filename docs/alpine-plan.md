@@ -5,7 +5,8 @@ into the sky at its edges, as the map before it. Web only so far (WebGPU), in th
 no pack is drawn as before.
 
 - **Packs**: `tools/alpine/pack.py <country>/<id> --out web/public/alpine` (its header has the files and their
-  format). Heights from Mapterhorn, forest, bare ground and ice from ESA WorldCover 2021. Not in git. `--horizon` adds the mountains
+  format). Heights from Mapterhorn's PMTiles archives, read by parts as `pmtiles extract` does (they ask that of bulk
+  downloads, not tile by tile), forest, bare ground and ice from ESA WorldCover 2021. Not in git. `--horizon` adds the mountains
   round it for 64 km (over 1 MB more, and slower to load); the viewer draws them when a pack has them.
 - **Loading**: `web/src/animation/alpineLand.ts`. `TIERS` says what each quality (`high`, `medium`, `low`) loads and
   draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
@@ -33,10 +34,9 @@ no pack is drawn as before.
 
 - Measure on an older iPhone and one more Android phone.
 - The shaders are the web's own: the phones need them in `shared/shaders` and in their renderers.
-- `pack.py` takes its heights from Mapterhorn's PMTiles (`pmtiles extract`), not tile by tile: they ask that of bulk
-  downloads. The credits below go on the page.
 - The forest painted far away is smooth. The apps' realistic map still has the cartoon houses.
-- Packs for every resort, and where they are served from.
+- Packs for every resort. The first three (Hintertux, Kitzbühel, Špindlerův Mlýn) are served from the Worker
+  `liftradar-terrain`, which the site's repo deploys (its DEVELOPMENT.md, "Terrain packs").
 
 ## The data's terms (read 2026-12-23)
 
