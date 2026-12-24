@@ -1,67 +1,16 @@
 // Draws the alpine map's land (alpineLand.ts): the near square in pieces, each in the detail its distance needs,
-// the mountains round it to the horizon if the pack has them, and the forest, a tree at a time close by. terrainLayer.ts draws
-// it in place of its own grid, with its own textures (the pistes, what's picked) as group 0.
-import { type AlpineLand, normalLevels, type Square } from './alpineLand.ts';
-import { ALPINE_SHADOW_WGSL, ALPINE_WGSL, CHUNK } from './alpineShaders.ts';
-import { type Forest, PLOT_M, type Plot, spruce, TREE_BYTES } from './alpineTrees.ts';
-import { frustum } from './cull.ts';
+// the mountains round it to the horizon if the pack has them, and the forest, a tree at a time close by; which of them
+// a camera sees is the core's to say (alpine::view). terrainLayer.ts draws it in place of its own grid, with its own
+// textures (the pistes, what's picked) as group 0.
+import * as core from '../core/wasm/core.js';
+import type { AlpineLand } from './alpineLand.ts';
+import { ALPINE_SHADOW_WGSL, ALPINE_WGSL } from './alpineShaders.ts';
 import { uniformBuffer } from './shaderBindings.ts';
 
-const STRIDES = [1, 2, 4, 8, 16]; // every how many points a piece is drawn at
-const SIDE = CHUNK + 1;
 const LIGHT: GPUTextureFormat = 'rgba8unorm';
+const TREE_BYTES = 8; // a tree's four u16s
 
 type Vec3 = readonly [number, number, number];
-type Piece = { col: number; row: number; middle: Vec3; radius: number };
-
-/** The square cut in pieces, with a ball round each; those wholly inside `hole` metres of the middle left out. */
-function pieces({ n, heights }: Square, half: number, hole = 0): Piece[] {
-  const step = (2 * half) / (n - 1);
-  const out: Piece[] = [];
-  for (let row = 0; row < n - 1; row += CHUNK) {
-    for (let col = 0; col < n - 1; col += CHUNK) {
-      const [x0, z0] = [col * step - half, row * step - half];
-      const [x1, z1] = [Math.min(half, x0 + CHUNK * step), Math.min(half, z0 + CHUNK * step)];
-      if (Math.max(-x0, x1, -z0, z1) < hole) continue;
-      let low = Infinity;
-      let high = -Infinity;
-      for (let r = row; r <= Math.min(n - 1, row + CHUNK); r += 2) {
-        for (let c = col; c <= Math.min(n - 1, col + CHUNK); c += 2) {
-          const h = heights[r * n + c]!;
-          if (h < low) low = h;
-          if (h > high) high = h;
-        }
-      }
-      const middle: Vec3 = [(x0 + x1) / 2, (low + high) / 2, (z0 + z1) / 2];
-      out.push({ col, row, middle, radius: Math.hypot(x1 - x0, high - low, z1 - z0) / 2 });
-    }
-  }
-  return out;
-}
-
-/** A piece's triangles at every `stride`-th point, with its skirt. */
-function pieceIndices(stride: number): Uint16Array {
-  const out: number[] = [];
-  const at = (r: number, c: number) => r * SIDE + c;
-  for (let r = 0; r < CHUNK; r += stride) {
-    for (let c = 0; c < CHUNK; c += stride) {
-      const [a, b, d, e] = [at(r, c), at(r, c + stride), at(r + stride, c), at(r + stride, c + stride)];
-      out.push(a, b, d, d, b, e);
-    }
-  }
-  for (let k = 0; k < CHUNK; k += stride) {
-    for (const [a, b] of [
-      [at(0, k), at(0, k + stride)],
-      [at(CHUNK, k), at(CHUNK, k + stride)],
-      [at(k, 0), at(k + stride, 0)],
-      [at(k, CHUNK), at(k + stride, CHUNK)],
-    ] as const) {
-      const under = SIDE * SIDE;
-      out.push(a, b, a + under, a + under, b, b + under);
-    }
-  }
-  return Uint16Array.from(out);
-}
 
 /** `growing`: there are plots in view not planted yet, so the next frame is worth drawing though nothing moved. */
 export type AlpineStats = { trees: number; triangles: number; growing: boolean };
@@ -76,35 +25,36 @@ export function createAlpineLayer(
   formats: { color: GPUTextureFormat; depth: GPUTextureFormat; samples: number },
   terrainLayout: GPUBindGroupLayout,
   land: AlpineLand,
-  forest: Forest,
 ) {
-  const { tier, halfM, near } = land;
+  const { tier, halfM, n: nearN } = land;
+  const made = land.core;
   const { TEXTURE_BINDING, COPY_DST, RENDER_ATTACHMENT } = GPUTextureUsage;
   // Without mountains round it, a stand-in no wider than the square, which is never drawn.
-  const { farHalfM, far, farCover } = land.round ?? {
-    farHalfM: halfM,
-    far: { n: 2, heights: new Float32Array(4) },
-    farCover: { n: 1, rgba: new Uint8Array(4) },
-  };
-  const heightTexture = ({ n, heights }: Square) => {
+  const farHalfM = made.farHalfM ?? halfM;
+  const farN = made.farN ?? 2;
+  const heightTexture = (n: number, heights: Float32Array) => {
     const texture = device.createTexture({ size: [n, n], format: 'r32float', usage: TEXTURE_BINDING | COPY_DST });
     device.queue.writeTexture({ texture }, heights as Float32Array<ArrayBuffer>, { bytesPerRow: n * 4 }, [n, n]);
     return texture.createView();
   };
-  const normalTexture = (square: Square, half: number) => {
-    const levels = normalLevels(square, half);
+  const normalTexture = (normals: core.AlpineNormals) => {
+    const { sizes, data } = normals;
+    normals.free();
+    const [n] = sizes as unknown as [number];
     const texture = device.createTexture({
-      size: [square.n, square.n],
+      size: [n, n],
       format: 'rg8snorm',
-      mipLevelCount: levels.length,
+      mipLevelCount: sizes.length,
       usage: TEXTURE_BINDING | COPY_DST,
     });
-    levels.forEach(({ n, data }, mipLevel) => {
-      device.queue.writeTexture({ texture, mipLevel }, data as Int8Array<ArrayBuffer>, { bytesPerRow: n * 2 }, [n, n]);
+    let offset = 0;
+    sizes.forEach((m, mipLevel) => {
+      device.queue.writeTexture({ texture, mipLevel }, data as Int8Array<ArrayBuffer>, { offset, bytesPerRow: m * 2 }, [m, m]);
+      offset += m * m * 2;
     });
     return texture.createView();
   };
-  const coverTexture = ({ n, rgba }: { n: number; rgba: Uint8Array }) => {
+  const coverTexture = (n: number, rgba: Uint8Array) => {
     const texture = device.createTexture({ size: [n, n], format: LIGHT, usage: TEXTURE_BINDING | COPY_DST });
     device.queue.writeTexture({ texture }, rgba as Uint8Array<ArrayBuffer>, { bytesPerRow: n * 4 }, [n, n]);
     return texture.createView();
@@ -113,10 +63,10 @@ export function createAlpineLayer(
     size,
     view: device.createTexture({ size: [size, size], format: LIGHT, usage: TEXTURE_BINDING | RENDER_ATTACHMENT }).createView(),
   });
-  const heights = heightTexture(near);
-  const farHeights = heightTexture(far);
-  const light = lightTexture(Math.min(LIGHT_PX, (near.n - 1) * tier.light));
-  const farLight = lightTexture(far.n - 1);
+  const heights = heightTexture(nearN, land.heights);
+  const farHeights = heightTexture(farN, made.farHeights() ?? new Float32Array(4));
+  const light = lightTexture(Math.min(LIGHT_PX, (nearN - 1) * tier.light));
+  const farLight = lightTexture(farN - 1);
 
   // Group 1, beside terrain.wgsl's own.
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
@@ -128,6 +78,7 @@ export function createAlpineLayer(
       { binding: 7, visibility: both, sampler: { type: 'filtering' } },
     ],
   });
+  const nearNormals = normalTexture(made.normals());
   const params = new Float32Array(8);
   const paramsBuffer = uniformBuffer(device, params.buffer);
   const bind = device.createBindGroup({
@@ -135,10 +86,10 @@ export function createAlpineLayer(
     entries: [
       { binding: 0, resource: { buffer: paramsBuffer } },
       { binding: 1, resource: farHeights },
-      { binding: 2, resource: normalTexture(land.fine, halfM) },
-      { binding: 3, resource: normalTexture(far, farHalfM) },
-      { binding: 4, resource: coverTexture(land.cover) },
-      { binding: 5, resource: coverTexture(farCover) },
+      { binding: 2, resource: nearNormals },
+      { binding: 3, resource: land.round ? normalTexture(made.farNormals()!) : nearNormals },
+      { binding: 4, resource: coverTexture(made.coverN, made.cover()) },
+      { binding: 5, resource: coverTexture(made.farCoverN ?? 1, made.farCover() ?? new Uint8Array(4)) },
       { binding: 6, resource: farLight.view },
       {
         binding: 7,
@@ -182,46 +133,39 @@ export function createAlpineLayer(
   ]);
 
   const buffer = (data: ArrayBufferView<ArrayBuffer>, usage: number) => {
-    const made = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(made, 0, data);
-    return made;
+    const buffer = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(buffer, 0, data);
+    return buffer;
   };
-  const indices = STRIDES.map((stride) => {
-    const list = pieceIndices(stride);
+  const indices = Array.from(core.alpineStrides(), (stride) => {
+    const list = core.alpinePieceIndices(stride);
     return { count: list.length, buffer: buffer(list as Uint16Array<ArrayBuffer>, GPUBufferUsage.INDEX) };
   });
-  const model = (tiers: number, sides: number) => {
-    const mesh = spruce(tiers, sides);
+  const model = (fine: boolean) => {
+    const mesh = core.alpineSpruce(fine);
     return { count: mesh.length / 5, buffer: buffer(mesh as Float32Array<ArrayBuffer>, GPUBufferUsage.VERTEX) };
   };
-  const [fineTree, plainTree] = [model(4, 7), model(2, 4)];
+  const [fineTree, plainTree] = [model(true), model(false)];
   // The plots planted so far; the nearest few a frame, so a new view fills in without a stutter.
-  const planted = new Map<Plot, { count: number; buffer: GPUBuffer | null; usedAt: number }>();
+  const planted = new Map<number, { count: number; buffer: GPUBuffer | null; usedAt: number }>();
   let frame = 0;
-  const plantPlot = (plot: Plot) => {
-    const trees = plot.trees();
-    const made = {
+  const plantPlot = (plot: number) => {
+    const trees = made.plant(plot);
+    const grown = {
       count: trees.length / 4,
       buffer: trees.length ? buffer(trees as Uint16Array<ArrayBuffer>, GPUBufferUsage.VERTEX) : null,
       usedAt: frame,
     };
-    planted.set(plot, made);
-    return made;
+    planted.set(plot, grown);
+    return grown;
   };
-
-  const squares = [
-    { pieces: pieces(near, halfM), step: (2 * halfM) / (near.n - 1), pipeline: nearPipeline },
-    { pieces: land.round ? pieces(far, farHalfM, halfM) : [], step: (2 * farHalfM) / (far.n - 1), pipeline: farPipeline },
-  ].map((square) => {
-    const data = new Float32Array(Math.max(1, square.pieces.length) * 4);
-    return { ...square, data, buffer: buffer(data, GPUBufferUsage.VERTEX) };
-  });
+  // The pieces of a square seen this frame.
+  const pieceList = (n: number) =>
+    device.createBuffer({ size: Math.ceil((n - 1) / 64) ** 2 * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  const [nearPieces, farPieces] = [pieceList(nearN), pieceList(farN)];
 
   // The shadows, worked out again only when the sun has moved.
-  const top = Math.max(
-    near.heights.reduce((a, b) => Math.max(a, b), 0),
-    far.heights.reduce((a, b) => Math.max(a, b), 0),
-  );
+  const { top } = made;
   const shadowModule = device.createShaderModule({ code: ALPINE_SHADOW_WGSL });
   const shadowPipeline = device.createRenderPipeline({
     layout: 'auto',
@@ -230,7 +174,7 @@ export function createAlpineLayer(
   });
   const shadows = [
     { target: light, half: halfM, startM: tier.grid },
-    { target: farLight, half: farHalfM, startM: (2 * farHalfM) / (far.n - 1) },
+    { target: farLight, half: farHalfM, startM: (2 * farHalfM) / (farN - 1) },
   ].map((s) => {
     const uniforms = uniformBuffer(device, new ArrayBuffer(48));
     const group = device.createBindGroup({
@@ -260,7 +204,7 @@ export function createAlpineLayer(
       if (key === litBy) return;
       litBy = key;
       for (const s of shadows) {
-        const values = [...sun, s.half, halfM, farHalfM, near.n, far.n, s.target.size, top, s.startM, 0];
+        const values = [...sun, s.half, halfM, farHalfM, nearN, farN, s.target.size, top, s.startM, 0];
         device.queue.writeBuffer(s.uniforms, 0, Float32Array.from(values));
         // In bands, each its own piece of work: a wide resort's whole map at once can be too long for a weak GPU's watchdog.
         const { size } = s.target;
@@ -279,49 +223,39 @@ export function createAlpineLayer(
     },
     draw(pass: GPURenderPassEncoder, terrain: GPUBindGroup, viewProj: ArrayLike<number>, eye: Vec3) {
       const treesM = tier.treesM * detail;
-      params.set([halfM, farHalfM, far.n, treesM, land.round ? HAZE_M : HAZE_M * 2.5, forest.base, land.round ? 0 : 1]);
+      params.set([halfM, farHalfM, farN, treesM, land.round ? HAZE_M : HAZE_M * 2.5, made.treeBase, land.round ? 0 : 1]);
       device.queue.writeBuffer(paramsBuffer, 0, params);
-      const seen = frustum(viewProj);
+      const seen = made.seen(Float64Array.from(viewProj), Float64Array.from(eye), detail);
+      const { near, nearCounts, far, farCounts, plots } = seen;
+      seen.free();
       pass.setBindGroup(0, terrain);
       pass.setBindGroup(1, bind);
       stats.trees = 0;
       stats.triangles = 0;
-      for (const square of squares) {
-        // The far land is as many times coarser as its step is longer.
-        const lodM = tier.lodM * detail * (square.step / tier.grid);
-        const lists: Piece[][] = STRIDES.map(() => []);
-        for (const piece of square.pieces) {
-          if (!seen(piece.middle, piece.radius)) continue;
-          const away = Math.max(1, Math.hypot(...piece.middle.map((v, i) => v - eye[i]!)) - piece.radius);
-          lists[Math.min(STRIDES.length - 1, Math.max(0, Math.ceil(Math.log2(away / lodM))))]!.push(piece);
-        }
-        let at = 0;
-        lists.forEach((list, k) => {
-          for (const { col, row } of list) square.data.set([col, row, square.step * STRIDES[k]! * 1.5, 0], at++ * 4);
-        });
-        if (!at) continue;
-        device.queue.writeBuffer(square.buffer, 0, square.data, 0, at * 4);
-        pass.setPipeline(square.pipeline);
-        pass.setVertexBuffer(0, square.buffer);
+      for (const [pieces, counts, list, drawn] of [
+        [near, nearCounts, nearPieces, nearPipeline],
+        [far, farCounts, farPieces, farPipeline],
+      ] as const) {
+        if (!pieces.length) continue;
+        device.queue.writeBuffer(list, 0, pieces as Float32Array<ArrayBuffer>);
+        pass.setPipeline(drawn);
+        pass.setVertexBuffer(0, list);
         let first = 0;
-        lists.forEach((list, k) => {
-          if (!list.length) return;
+        counts.forEach((count, k) => {
+          if (!count) return;
           pass.setIndexBuffer(indices[k]!.buffer, 'uint16');
-          pass.drawIndexed(indices[k]!.count, list.length, 0, 0, first);
-          stats.triangles += (indices[k]!.count / 3) * list.length;
-          first += list.length;
+          pass.drawIndexed(indices[k]!.count, count, 0, 0, first);
+          stats.triangles += (indices[k]!.count / 3) * count;
+          first += count;
         });
       }
       pass.setPipeline(treePipeline);
       let using: typeof fineTree | null = null;
       frame++;
-      const near = forest.plots
-        .map((plot) => ({ plot, away: Math.hypot(...plot.middle.map((v, i) => v - eye[i]!)) }))
-        .filter(({ plot, away }) => away - PLOT_M < treesM && seen(plot.middle, PLOT_M))
-        .sort((a, b) => a.away - b.away);
       const started = performance.now();
       stats.growing = false;
-      for (const { plot, away } of near) {
+      for (let k = 0; k < plots.length; k += 3) {
+        const [plot, fine, share] = [plots[k]!, plots[k + 1]!, plots[k + 2]!];
         let grown = planted.get(plot);
         if (!grown) {
           if (performance.now() - started > PLANT_MS) {
@@ -332,13 +266,12 @@ export function createAlpineLayer(
         }
         grown.usedAt = frame;
         if (!grown.buffer) continue;
-        const tree = away - PLOT_M * 0.7 < tier.fineTreesM * detail ? fineTree : plainTree;
+        const tree = fine ? fineTree : plainTree;
         if (tree !== using) {
           using = tree;
           pass.setVertexBuffer(0, tree.buffer);
         }
-        // Thinned with distance, never under two in five.
-        const count = Math.ceil(grown.count * Math.max(0.4, Math.min(1, 1.35 - away / treesM)));
+        const count = Math.ceil(grown.count * share);
         pass.setVertexBuffer(1, grown.buffer);
         pass.draw(tree.count, count);
         stats.trees += count;

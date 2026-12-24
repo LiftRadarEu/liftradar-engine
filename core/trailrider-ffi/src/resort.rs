@@ -2,10 +2,12 @@
 //! as DayLoader does for a day, up to the scene they draw (liftradar's docs/3d-engine-plan.md, step 6).
 
 use crate::CoreError;
+use crate::alpine::{self, AlpineQuality, TerrainCredit, TerrainFile};
 use crate::loader::TileRequest;
-use crate::scene::{Scene, World};
+use crate::scene::{Around, Scene, World};
 use std::sync::{Arc, Mutex, MutexGuard};
-use trailrider_core::heights::{HeightGridBuilder, height_tile_url, size_for};
+use trailrider_core::alpine::pack::{self, AlpineLand, Pack};
+use trailrider_core::heights::{HeightGrid, HeightGridBuilder, height_tile_url, size_for};
 use trailrider_core::look::look;
 use trailrider_core::ski::{self, ResortPlace, ResortView, SkiData};
 use trailrider_core::towns::{self, Square, Town};
@@ -20,11 +22,17 @@ pub struct ResortFound {
     pub half_m: f64,
 }
 
-/// Once `prepare`d: the resort's view on its tiles, the grid its elevation tiles fill, and the
-/// towns round it (buildings, residential areas, roads and places' names) as their tiles come.
+/// What a resort stands on: the elevation tiles, as they come, or its terrain pack.
+enum Land {
+    Tiles(HeightGridBuilder),
+    Pack(AlpineLand),
+}
+
+/// Once `prepare`d: the resort's view on its tiles, its land, and the towns round it (buildings, residential areas,
+/// roads, places' names and places to eat) as their tiles come.
 struct Prepared {
     view: ResortView,
-    builder: HeightGridBuilder,
+    land: Land,
     town: Town,
 }
 
@@ -32,15 +40,23 @@ struct Prepared {
 /// with the tiles, then `height_tiles` and `provide_height` until none are wanted, then `scene`.
 /// Between `prepare` and `scene`, and only if they can be had: `town_tiles` and `provide_town`, for
 /// the towns round it.
+/// For the alpine map (docs/alpine-plan.md), before `prepare`: `terrain_files` with what's at `terrain_meta_url`, and
+/// `provide_terrain` for each. With all of them it stands on its real land and wants no elevation tiles; with any
+/// missing it's drawn as without a pack.
 #[derive(uniffi::Object)]
 pub struct ResortLoader {
     place: ResortPlace,
+    pack: Mutex<Option<Pack>>,
     prepared: Mutex<Option<Prepared>>,
 }
 
 impl ResortLoader {
     fn prepared(&self) -> MutexGuard<'_, Option<Prepared>> {
         self.prepared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn pack(&self) -> MutexGuard<'_, Option<Pack>> {
+        self.pack.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -53,12 +69,40 @@ impl ResortLoader {
         let place = ski::find_resort(&resorts, &lr)
             .map_err(|e| CoreError::Usage { detail: format!("resorts.geojson: {e}") })?
             .ok_or_else(|| CoreError::Usage { detail: format!("no outline for {lr}") })?;
-        Ok(Arc::new(ResortLoader { place, prepared: Mutex::new(None) }))
+        Ok(Arc::new(ResortLoader { place, pack: Mutex::new(None), prepared: Mutex::new(None) }))
     }
 
     /// Its name, as the tiles have it.
     pub fn name(&self) -> String {
         self.place.name.clone()
+    }
+
+    /// Where its terrain pack is described: fetch it for the alpine map and hand it to `terrain_files`; a 404 for a
+    /// resort that has none.
+    pub fn terrain_meta_url(&self) -> String {
+        pack::file_url(&self.place.id, "meta.json")
+    }
+
+    /// The files of its pack at `quality`, from its meta.json: fetch each and `provide_terrain` it, before `prepare`.
+    /// None when it isn't a pack this reads. Asked again, at another quality perhaps, it starts anew.
+    pub fn terrain_files(&self, meta: String, quality: AlpineQuality) -> Vec<TerrainFile> {
+        // The phones draw the cut-out piece only.
+        let pack = Pack::read(&meta, quality.into()).map(Pack::cut_out);
+        let files = pack.iter().flat_map(Pack::files);
+        let files =
+            files.map(|f| TerrainFile { name: f.file.clone(), url: pack::file_url(&self.place.id, &f.file), bytes: f.bytes }).collect();
+        *self.pack() = pack;
+        files
+    }
+
+    /// A file of the pack as fetched (its gzip undone or not), by its name; false when it's broken.
+    pub fn provide_terrain(&self, name: String, data: Vec<u8>) -> bool {
+        self.pack().as_mut().is_some_and(|pack| alpine::provide(pack, &name, data))
+    }
+
+    /// The sources of the pack's data, to be named with the alpine map (the scene's `alpine`); none without a pack.
+    pub fn terrain_credits(&self) -> Vec<TerrainCredit> {
+        self.pack().iter().flat_map(Pack::credits).map(TerrainCredit::from).collect()
     }
 
     /// The ski tiles under it, for the meta's `build`.
@@ -82,7 +126,12 @@ impl ResortLoader {
     pub fn prepare(&self, attribution: String, tiles: Vec<String>) -> Result<ResortFound, CoreError> {
         let tiles: Vec<Option<&str>> = tiles.iter().map(|t| (!t.is_empty()).then_some(t.as_str())).collect();
         let data = SkiData::merge(&attribution, &tiles).map_err(|_| CoreError::Usage { detail: "a ski tile is broken".into() })?;
-        let view = ski::resort_view(&data, &self.place, look().resort.margin_m)
+        let mut pack = self.pack();
+        let pack = pack.as_mut().filter(|p| p.complete());
+        // On a pack, its own square, whatever the outline is by now.
+        let place = ResortPlace { land_box: pack.as_ref().and_then(|p| p.land_box()), ..self.place.clone() };
+        let margin_m = pack.as_ref().map_or(look().resort.margin_m, |p| p.margin_m());
+        let view = ski::resort_view(&data, &place, margin_m)
             .ok_or_else(|| CoreError::Usage { detail: format!("no outline for {}", self.place.id) })?;
         let land = &view.land;
         // On a phone, often on a mountain's signal: no finer tiles than the grid keeps.
@@ -91,7 +140,8 @@ impl ResortLoader {
         let builder = HeightGridBuilder::new(land.origin, land.unit_m, cx, cy, size.half, size.n, size.zoom);
         let found =
             ResortFound { name: view.name.clone(), lifts: view.lifts.len() as u32, pistes: view.pistes.len() as u32, half_m: land.half_m };
-        *self.prepared() = Some(Prepared { view, builder, town: Town::default() });
+        let land = pack.and_then(Pack::land).map_or(Land::Tiles(builder), Land::Pack);
+        *self.prepared() = Some(Prepared { view, land, town: Town::default() });
         Ok(found)
     }
     /// The lifts' statuses from liftradar's details files (`json/<country>/<id>.details.json`: the resort's
@@ -112,18 +162,19 @@ impl ResortLoader {
         Ok(())
     }
 
-    /// The elevation tiles still wanted, once prepared. Fetch each, decode it, `provide_height` it,
+    /// The elevation tiles still wanted, once prepared; none on a terrain pack. Fetch each, decode it, `provide_height` it,
     /// and ask again: an empty tile asks for the one above it.
     pub fn height_tiles(&self) -> Result<Vec<TileRequest>, CoreError> {
         let prepared = self.prepared();
         let Some(p) = prepared.as_ref() else { return Err(CoreError::Usage { detail: "prepare comes before the land".into() }) };
-        Ok(p.builder.wanted().into_iter().map(|[zoom, x, y]| TileRequest { zoom, x, y, url: height_tile_url([zoom, x, y]) }).collect())
+        let Land::Tiles(builder) = &p.land else { return Ok(Vec::new()) };
+        Ok(builder.wanted().into_iter().map(|[zoom, x, y]| TileRequest { zoom, x, y, url: height_tile_url([zoom, x, y]) }).collect())
     }
 
     /// A tile's pixels, RGBA, 256 by 256.
     pub fn provide_height(&self, zoom: u32, x: u32, y: u32, rgba: Vec<u8>) {
-        if let Some(p) = self.prepared().as_mut() {
-            p.builder.provide([zoom, x, y], rgba);
+        if let Some(Prepared { land: Land::Tiles(builder), .. }) = self.prepared().as_mut() {
+            builder.provide([zoom, x, y], rgba);
         }
     }
 
@@ -172,7 +223,16 @@ impl ResortLoader {
         };
         let villages = towns::villages(&p.town.buildings, &p.town.areas, &square);
         let labels = towns::labels(&p.town.places, &square, &villages);
-        let grid = p.builder.build();
-        Ok(Arc::new(Scene::build_resort(&p.view, grid, &villages, &p.town.roads, &labels, world, &date, utc_offset_s)))
+        let (grid, alpine) = match &p.land {
+            Land::Tiles(builder) => (builder.build(), None),
+            Land::Pack(pack) => {
+                let (n, half) = (pack.near.n, square.half);
+                let [x0, y0] = land.centre.map(|c| c - half);
+                (HeightGrid { n, heights: pack.near.heights.clone(), x0, y0, step: 2.0 * half / (n as f64 - 1.0) }, Some(pack.clone()))
+            }
+        };
+        let eateries = towns::eateries(&p.town.eateries, &square, &villages);
+        let around = Around { villages: &villages, roads: &p.town.roads, labels: &labels, eateries };
+        Ok(Arc::new(Scene::build_resort(&p.view, grid, alpine, around, world, &date, utc_offset_s)))
     }
 }

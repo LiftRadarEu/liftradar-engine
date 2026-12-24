@@ -4,12 +4,14 @@
 
 #![forbid(unsafe_code)]
 
+pub mod alpine;
 pub mod camera;
 mod day;
 mod earth;
 mod gpx;
 pub mod ground_text;
 pub mod heights;
+pub mod huts;
 pub mod library;
 pub mod lift_scene;
 pub mod look;

@@ -5,6 +5,8 @@
 
 use crate::boundary::{from_json, grid_of};
 use serde::{Deserialize, Serialize};
+use trailrider_core::huts;
+use trailrider_core::ski::Piste;
 use trailrider_core::towns::{self, PlaceClass, Square, Town};
 use wasm_bindgen::prelude::*;
 
@@ -76,7 +78,10 @@ struct Built {
     /// The roads that matter (towns::valley_roads), the smaller ones first.
     roads: Vec<RoadOut>,
     labels: Vec<LabelOut>,
+    /// Those along the pistes (trailrider_core::huts).
     eateries: Vec<EateryOut>,
+    /// As `houses`, one for each of them up the mountain: a village's have theirs.
+    huts: Vec<[f64; 6]>,
 }
 
 /// OpenFreeMap's TileJSON, which says where this week's tiles are.
@@ -121,9 +126,10 @@ impl Towns {
     }
 
     /// What to draw on `land` (JSON), over its height grid (`heights` and `grid`: n, x0, y0, step, as
-    /// props.ts passes them), with its lifts' stations (`x, z` each, ground metres from the middle),
-    /// as JSON (`Built`).
-    pub fn build(&self, land: &str, heights: Vec<f32>, grid: &[f64], stations: &[f64]) -> Result<String, JsError> {
+    /// props.ts passes them), with its lifts' stations (`x, z` each, ground metres from the middle) and its
+    /// pistes (JSON, as the resort view has them), as JSON (`Built`).
+    pub fn build(&self, land: &str, heights: Vec<f32>, grid: &[f64], stations: &[f64], pistes: &str) -> Result<String, JsError> {
+        let pistes: Vec<Piste> = from_json("pistes", pistes)?;
         let land: Land = from_json("land", land)?;
         let [n, x0, y0, step] = grid.try_into().map_err(|_| JsError::new("grid: n, x0, y0, step"))?;
         let grid = grid_of(heights, [n, x0, y0, step]);
@@ -134,6 +140,10 @@ impl Towns {
         let stations: Vec<[f64; 2]> = stations.as_chunks::<2>().0.to_vec();
         let mut roads = towns::valley_roads(&self.town.roads, &villages, &stations, &square, &ground_at);
         roads.sort_by_key(|r| r.class);
+        let on_ground =
+            |line: &Vec<[f64; 2]>| line.iter().map(|[x, y]| [(x - cx) * land.ground_scale, (y - cy) * land.ground_scale]).collect();
+        let lines: Vec<Vec<[f64; 2]>> = pistes.iter().flat_map(|p| p.line.iter().chain(p.areas.iter().flatten())).map(on_ground).collect();
+        let eateries = huts::along_pistes(towns::eateries(&self.town.eateries, &square, &villages), &lines, &stations);
         let built = Built {
             houses: villages.houses.iter().map(|h| [h.x, ground_at([h.x, h.z]), h.z, h.yaw, h.size(), h.shade()]).collect(),
             villages: villages.outlines(),
@@ -154,7 +164,12 @@ impl Towns {
                     name: l.name,
                 })
                 .collect(),
-            eateries: towns::eateries(&self.town.eateries, &square, &villages)
+            huts: eateries
+                .iter()
+                .filter(|e| !e.in_village)
+                .map(|e| [e.x, ground_at([e.x, e.z]), e.z, huts::hut_yaw(e.x, e.z, ground_at), huts::HUT_SIZE, 0.5])
+                .collect(),
+            eateries: eateries
                 .into_iter()
                 .map(|e| EateryOut { at: [e.x, ground_at([e.x, e.z]), e.z], kind: e.kind.name(), in_village: e.in_village, name: e.name })
                 .collect(),

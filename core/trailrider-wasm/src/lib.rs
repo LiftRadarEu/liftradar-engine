@@ -5,6 +5,7 @@
 //! One module per part of the core it wraps (each says which, and which web module calls it);
 //! `boundary` holds what they share.
 
+pub mod alpine;
 mod boundary;
 pub mod camera;
 pub mod gpx;

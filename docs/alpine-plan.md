@@ -1,8 +1,9 @@
 # The alpine map (prototype)
 
 A resort on its own land as it is: terrain from national surveys and its real forest, a cut-out piece that melts
-into the sky at its edges, as the map before it. Web only so far (WebGPU), in the resort viewer with `alpine: '<where the packs are>'`; a resort with
-no pack is drawn as before.
+into the sky at its edges, as the map before it. Drawn on the web only so far (WebGPU), in the resort viewer with
+`alpine: '<where the packs are>'`; a resort with no pack is drawn as before. What it is made of comes from the core
+(`core/trailrider-core/src/alpine/`), which the phones have too ([below](#the-phones)).
 
 - **Packs**: `tools/alpine/pack.py <country>/<id> --out web/public/alpine` (its header has the files and their
   format). Heights from Mapterhorn's PMTiles archives, read by parts as `pmtiles extract` does (they ask that of bulk
@@ -11,12 +12,13 @@ no pack is drawn as before.
 - **Its place**: a pack keeps the box of the outline it was made for (`box`), and the core plans the land on that
   (`ResortPlace::land_box`), not on the tiles' outline of today: their weekly build changes outlines, and the mountains
   would slide under the pistes. `pack.py --all` makes the missing packs, and again those whose outline moved over 300 m.
-- **Loading**: `web/src/animation/alpineLand.ts`. `TIERS` says what each quality (`high`, `medium`, `low`) loads and
-  draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
+- **Loading**: `alpine/pack.rs` reads a pack (`web/src/animation/alpineLand.ts` fetches it for the web).
+  `Quality::tier` in `alpine/mod.rs` says what each quality (`high`, `medium`, `low`) loads and draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
   then, on the next visit, the quality below.
 - **Drawing**: `alpineLayer.ts` (the land in pieces by distance, the shadows, worked out only when the sun moves),
-  `alpineTrees.ts` (trees planted plot by plot as the camera nears), `alpineShaders.ts`.
-- **Huts and restaurants**: OpenFreeMap's `poi` layer, read by the core with the towns (`towns.rs`); `huts.ts` keeps
+  `alpineShaders.ts`. In the core: which pieces and plots a frame shows (`alpine/view.rs`), and the trees, planted plot
+  by plot as the camera nears (`alpine/forest.rs`).
+- **Huts and restaurants**: OpenFreeMap's `poi` layer, read by the core with the towns (`towns.rs`); `huts.rs` keeps
   those along the pistes, `mapLabels.ts` writes them (`labels.food`, off unless asked for). Up the mountain each gets
   a house. The marks themselves are the page's to draw (`web/src/dev/resort.ts`).
 - **One pass a frame**: `framePass.ts` and `cull.ts`, for the resort viewer with or without a pack. On a Galaxy A16 in
@@ -33,10 +35,38 @@ no pack is drawn as before.
 - **Look at it**: `cd web && npm run dev`, then `/dev/resort.html?r=at/hintertux`; `&quality=low`, `&alpine=0` (the
   map as it was), `&horizon=1` (the packs in `web/public/alpine-horizon`). `node tools/pace.mjs <country>/<id> <lon>,<lat>` measures frame times.
 
+## The phones
+
+The core's side is done; the Metal and OpenGL ES renderers don't draw the land and forest yet. **Until an engine
+release says they do, an app must not hand a pack over**: the scene it gets is made for a renderer that draws them.
+
+What `trailrider-ffi` gives (all of it before `ResortLoader.prepare`):
+
+1. `terrain_meta_url()`: fetch it; a 404 is a resort without a pack, drawn as today with nothing else to do.
+2. `terrain_files(meta, quality)`: the files of that quality (`name`, `url`, `bytes`). `quality` is
+   `guess_alpine_quality(memory_gb, cores, apple)`, or what the app kept from last time.
+3. `provide_terrain(name, data)` for each, gzipped or not; false is a broken file, to fetch again. With all of them the
+   land is the pack's, on its own `box`, and `prepare` asks for no height tiles. With one missing the resort is drawn as today.
+4. `terrain_credits()`: the pack's sources.
+
+`Scene.alpine()` is then the land, forest and what of them a frame shows (`AlpineMap`), for the renderers.
+
+What an app changes when it takes the release:
+
+- **The engine's version**, and the steps above where it fetches tiles.
+- **Marks for huts and restaurants**: `LabelLayers.food` (off by default) puts them among a frame's labels, kind
+  `food`. `OrbitPreview` doesn't draw them: its `onFood` hands them over on the main thread, each with its place on the
+  picture, whenever they change. The app draws the marks and has their switch. A `when` or `switch` of its own over
+  `LabelKind` needs the new case.
+- **Credits**: "Terrain: Mapterhorn, ESA WorldCover" on the map, linking to https://liftradar.eu/sources#terrain.
+- **Offline copies**: keep `meta.json` and that quality's files with the resort's tiles. A file's name has its content's
+  hash, so one already kept never needs fetching again; `meta.json` does, and files it no longer names can go.
+- **Quality**: keep what the phone turned out to manage (`AlpinePace`, `alpine_quality_below`) for the next visit.
+
 ## Before it goes on the site
 
 - Measure on an older iPhone and one more Android phone.
-- The shaders are the web's own: the phones need them in `shared/shaders` and in their renderers.
+- The alpine shaders are the web's own: the phones need them in `shared/shaders` and in their renderers.
 - The forest painted far away is smooth. The apps' realistic map still has the cartoon houses.
 - Packs for every resort. The first three (Hintertux, Kitzbühel, Špindlerův Mlýn) are served from the Worker
   `liftradar-terrain`, which the site's repo deploys (its DEVELOPMENT.md, "Terrain packs").

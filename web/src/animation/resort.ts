@@ -8,12 +8,10 @@
 import * as d from 'typegpu/data';
 import type { DayMeta, Piste, ResortLift } from '../animation-api';
 import * as core from '../core/wasm/core.js';
-import { type AlpineQuality, guessQuality, loadAlpine, squareAt, stepDown } from './alpineLand.ts';
-import { growForest } from './alpineTrees.ts';
+import { type AlpineQuality, guessQuality, loadAlpine, paintedBits, stepDown } from './alpineLand.ts';
 import { fitDistance, type View } from './camera.ts';
 import { autoResize, projection } from './common.ts';
 import { terrainSize } from './heights.ts';
-import { alongPistes, hutHouses } from './huts.ts';
 import { buildLifts } from './lifts.ts';
 import { LOOK } from './look.ts';
 import {
@@ -150,7 +148,6 @@ const SEEN_M = 95000; // the alpine map's horizon
 const ALPINE_PITCH_DEG = 20; // low enough to see it
 const HOUSES_TO = 0.9; // of the way to a cut-out piece's edge, where its land is half gone
 const EYE_UP_M = 25; // its camera stays this far over the ground
-const SLOW_MS = 30; // frames longer than this and it draws less
 // The sun counts as up from this high (radians, 2°): lower, the land is mostly in shadow.
 const DAYLIGHT_RAD = (2 * Math.PI) / 180; // ...never closer or further than this many times the first view's distance
 
@@ -229,7 +226,8 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     const pack = options.alpine
       ? await loadAlpine(options.alpine, options.resort, options.quality ?? guessQuality()).catch(() => null)
       : null;
-    if (destroyed) return;
+    if (destroyed) return pack?.core.free();
+    if (pack) cleanups.push(() => pack.core.free());
     const resort = await loadResort(
       options.resort,
       pack?.marginM ?? options.marginM ?? R.marginM,
@@ -263,9 +261,9 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
 
     options.onStatus('terrain');
     const { n: tilesN, zoom } = terrainSize({ halfM, groundScale });
-    const gridN = pack?.near.n ?? tilesN;
+    const gridN = pack?.n ?? tilesN;
     const grid = pack
-      ? { n: gridN, heights: pack.near.heights, x0: cx - half, y0: cy - half, step: (2 * half) / (gridN - 1) }
+      ? { n: gridN, heights: pack.heights, x0: cx - half, y0: cy - half, step: (2 * half) / (gridN - 1) }
       : await loadHeightGrid(meta, cx, cy, half, gridN, zoom);
     if (destroyed) return;
     const none = new Float32Array(0);
@@ -285,6 +283,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         resort.land,
         grid,
         lifts.stations.map((s) => s.at),
+        pistes,
       );
     fetched?.free();
     // The villages and roads in the pistes' picture, in its units, under the pistes.
@@ -298,32 +297,17 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // Not where a cut-out piece has melted into the sky: they'd hang in the air.
     const ends = pack && !pack.round ? halfM * HOUSES_TO : Infinity;
     // The huts and restaurants along the pistes, each hut up the mountain with its house.
-    const inScene = ([px, py]: [number, number]): Vec3 => [(px - cx) * groundScale, 0, (py - cy) * groundScale];
-    const eateries = alongPistes(
-      towns?.eateries ?? [],
-      pistes.flatMap((p) => [...(p.line ? [p.line] : []), ...(p.areas ?? [])].map((line) => line.map(inScene))),
-      lifts.stations.map((s) => s.at),
+    const eateries = towns?.eateries ?? [];
+    const houses = [...(towns?.houses ?? []), ...(towns?.huts ?? [])].filter(
+      ({ foot: [x, , z] }) => Math.max(Math.abs(x), Math.abs(z)) < ends,
     );
-    const huts = hutHouses(eateries, (x, z) => squareAt({ n: gridN, heights: grid.heights }, halfM, x, z));
-    const houses = [...(towns?.houses ?? []), ...huts].filter(({ foot: [x, , z] }) => Math.max(Math.abs(x), Math.abs(z)) < ends);
     // On the snow, the pistes but their tunnels' stretches: the trees grow over those.
     const open = lifts.openPistes ?? pistes;
     const pisteMapPx = pack?.tier.pistePx ?? R.pisteMapPx;
     const pisteMap = paintPistes(lifts.openPistes ? { ...meta, pistes: open } : meta, cx, cy, half, groundScale, pisteMapPx, under);
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
-    const clear = new Set<number>();
-    const clearing = (x: number, z: number) => Math.floor((x + halfM) / 10) * 65536 + Math.floor((z + halfM) / 10);
-    for (const [x, , z] of [...lifts.paths, ...houses.map((h) => h.foot)]) {
-      for (const [i, j] of [-10, 0, 10].flatMap((a) => [-10, 0, 10].map((b) => [a, b] as const))) clear.add(clearing(x + i, z + j));
-    }
-    const paint = pisteMap?.image;
-    const painted = (x: number, z: number) => {
-      if (!paint) return false;
-      const at = (v: number) => Math.min(paint.width - 1, Math.floor(((v + halfM) / (2 * halfM)) * paint.width));
-      const i = (at(z) * paint.width + at(x)) * 4;
-      return Math.min(paint.data[i]!, paint.data[i + 1]!, paint.data[i + 2]!) < 245;
-    };
-    const forest = pack && growForest(pack, (x, z) => clear.has(clearing(x, z)) || painted(x, z));
+    const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
+    pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
     const pines = pack
       ? []
       : scatterPines(
@@ -347,13 +331,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       return;
     }
     cleanups.push(scene.destroy);
-    scene.setTerrain(
-      grid.heights,
-      gridN,
-      pisteMap?.image,
-      terrainLook(grid.heights, gridN, halfM, pines),
-      pack && forest ? { land: pack, forest } : undefined,
-    );
+    scene.setTerrain(grid.heights, gridN, pisteMap?.image, terrainLook(grid.heights, gridN, halfM, pines), pack ?? undefined);
     scene.setCables(lifts.cables);
 
     // Framed: the outline's points and the lifts' stations, at the land's height there.
@@ -614,20 +592,15 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     cleanups.push(() => watch.disconnect());
     // How long the alpine map's frames take while the camera moves: too long, and it draws less, down to a third;
     // still too long there, and the next visit takes the quality below.
-    let detail = 1;
-    let paced: number[] = [];
+    const pacer = pack && new core.AlpinePace();
+    if (pacer) cleanups.push(() => pacer.free());
     const pace = (ms: number) => {
-      paced.push(ms);
-      if (paced.length < 45) return;
-      const middle = paced.sort((a, b) => a - b)[22]!;
-      paced = [];
-      if (middle > SLOW_MS && !options.quality) {
-        if (detail <= 0.35) stepDown(pack!.quality);
-        detail = Math.max(0.33, detail * 0.75);
-        scene.alpine()?.setDetail(detail);
-      }
+      const [frameMs, detail, tooMuch] = pacer?.frame(ms, Boolean(options.quality)) ?? [];
+      if (frameMs === undefined || detail === undefined) return;
+      if (tooMuch) stepDown(pack!.quality);
+      scene.alpine()?.setDetail(detail);
       const drawn = scene.alpine()?.stats ?? { trees: 0, triangles: 0 };
-      options.onAlpine?.({ quality: pack!.quality, bytes: pack!.bytes, detail, frameMs: middle, ...drawn });
+      options.onAlpine?.({ quality: pack!.quality, bytes: pack!.bytes, detail, frameMs, ...drawn });
     };
     let pose = ''; // the camera and the canvas's size, as last drawn
     let drawnAt = Number.NEGATIVE_INFINITY;

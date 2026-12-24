@@ -4,6 +4,7 @@
 // core's (core/trailrider-core/src/towns.rs, through core/trailrider-wasm/src/towns.rs); this fetches
 // OpenFreeMap's tiles for it (mapLabels.ts picks the names to write each frame).
 
+import type { Piste } from '../animation-api';
 import * as core from '../core/wasm/core.js';
 import type { HeightGrid } from './heights.ts';
 import { PROP_SIZE } from './models.ts';
@@ -27,7 +28,10 @@ export type Towns = {
   /** The roads that matter, the smaller first, for the pistes' picture. */
   roads: { widthM: number; line: [number, number][] }[];
   labels: TownLabel[];
+  /** Those along the pistes. */
   eateries: Eatery[];
+  /** The house of each of them that's up the mountain. */
+  huts: Pine[];
 };
 
 /** Tiles fetched at once, as the apps do. */
@@ -58,22 +62,25 @@ export async function fetchTowns(land: TownLand): Promise<core.Towns | null> {
   return towns;
 }
 
-/** What the core makes of the tiles on the land, over its height grid, with the lifts' stations (on the land). */
-export function buildTowns(towns: core.Towns, land: TownLand, grid: HeightGrid, stations: Vec3[]): Towns {
+/** What the core makes of the tiles on the land, over its height grid, with the lifts' stations (on the land) and the
+ * pistes. */
+export function buildTowns(towns: core.Towns, land: TownLand, grid: HeightGrid, stations: Vec3[], pistes: Piste[]): Towns {
   const built = JSON.parse(
     towns.build(
       JSON.stringify(land),
       grid.heights,
       Float64Array.of(grid.n, grid.x0, grid.y0, grid.step),
       Float64Array.from(stations.flatMap((s) => [s[0], s[2]])),
+      JSON.stringify(pistes),
     ),
-  ) as { houses: number[][]; villages: [number, number][][]; roads: Towns['roads']; labels: TownLabel[]; eateries: Eatery[] };
-  return {
-    // The stage draws a prop at its size over PROP_SIZE (a pine's size is its height); a house's is the instance's own.
-    houses: built.houses.map(([x, y, z, yaw, size, shade]) => ({ foot: [x!, y!, z!], size: size! * PROP_SIZE, house: true, shade, yaw })),
-    villages: built.villages,
-    roads: built.roads,
-    labels: built.labels,
-    eateries: built.eateries,
-  };
+  ) as Pick<Towns, 'villages' | 'roads' | 'labels' | 'eateries'> & { houses: number[][]; huts: number[][] };
+  // The stage draws a prop at its size over PROP_SIZE (a pine's size is its height); a house's is the instance's own.
+  const house = ([x, y, z, yaw, size, shade]: number[]): Pine => ({
+    foot: [x!, y!, z!],
+    size: size! * PROP_SIZE,
+    house: true,
+    shade: shade!,
+    yaw: yaw!,
+  });
+  return { ...built, houses: built.houses.map(house), huts: built.huts.map(house) };
 }

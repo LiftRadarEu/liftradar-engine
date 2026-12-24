@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +63,8 @@ import kotlin.math.hypot
  * or nothing) and tells `onPick` on the main thread (the core marks it, and unmarks it on a tap on nothing). The
  * names each frame has (Frame's labels: places', and lifts' and pistes' as Scene.setLabels says) are written over
  * the land, a chequered flag where a shown way ends (Frame's routeEnd), and over them the phone's dot where
- * Scene.setYou says it is (Frame's you), as a map draws it.
+ * Scene.setYou says it is (Frame's you), as a map draws it. The huts and restaurants (kind FOOD, when
+ * Scene.setLabels asks for them) are the app's to draw: `onFood` gets them.
  */
 @SuppressLint("ClickableViewAccessibility")
 @Composable
@@ -74,10 +76,13 @@ fun OrbitPreview(
     /** When a finger starts moving the camera (a drag, a pinch or a twist; not a tap), on the main thread. */
     onMove: (() -> Unit)? = null,
     onPick: ((Picked?) -> Unit)? = null,
+    /** The huts and restaurants on the picture, whenever they change or move, on the main thread. */
+    onFood: ((List<ScreenLabel>) -> Unit)? = null,
 ) {
     val density = LocalDensity.current.density
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = remember(scene) { arrayOfNulls<GLSurfaceView>(1) }
+    val food by rememberUpdatedState(onFood)
     var labels by remember(scene) { mutableStateOf(emptyList<ScreenLabel>()) }
     var you by remember(scene) { mutableStateOf<YouOnScreen?>(null) }
     var routeEnd by remember(scene) { mutableStateOf<RouteEndOnScreen?>(null) }
@@ -92,6 +97,7 @@ fun OrbitPreview(
                         var drawn = false
                         val surface = this
                         var shown = emptyList<ScreenLabel>()
+                        var shownFood = emptyList<ScreenLabel>()
                         var shownYou: YouOnScreen? = null
                         var shownEnd: RouteEndOnScreen? = null
                         val redraw = Runnable { requestRender() }
@@ -106,8 +112,12 @@ fun OrbitPreview(
                             }
                             if (f.labels != shown) {
                                 shown = f.labels
-                                val now = shown
-                                surface.post { labels = now }
+                                val (marks, names) = shown.partition { it.kind == LabelKind.FOOD }
+                                surface.post { labels = names }
+                                if (marks != shownFood) {
+                                    shownFood = marks
+                                    surface.post { food?.invoke(marks) }
+                                }
                             }
                             if (f.you != shownYou) {
                                 shownYou = f.you
@@ -193,7 +203,7 @@ private fun PlaceLabels(labels: List<ScreenLabel>) {
                             .padding(0.5.dp)
                             .background(pisteSignColor(label.colour), CircleShape),
                     )
-                    LabelKind.PLACE, LabelKind.STATION -> {}
+                    LabelKind.PLACE, LabelKind.STATION, LabelKind.FOOD -> {}
                 }
                 BasicText(
                     label.name,

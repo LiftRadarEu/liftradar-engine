@@ -1,58 +1,54 @@
 import { expect, test } from 'vitest';
-import { type AlpineLand, decodeHeights, normalLevels, squareAt, TIERS } from './alpineLand.ts';
-import { growForest, PLOT_M } from './alpineTrees.ts';
+import * as core from '../core/wasm/core.js';
+import { paintedBits } from './alpineLand.ts';
 
-/** tools/alpine/pack.py's write_heights, before the gzip. */
-function encode(heights: number[], n: number, min: number) {
-  const q = heights.map((h) => Math.round((h - min) * 10));
-  const out = new Uint8Array(n * n * 2);
-  q.forEach((v, i) => {
-    const [row, col] = [i >= n, i % n > 0];
-    const guess = row && col ? q[i - 1]! + q[i - n]! - q[i - n - 1]! : col ? q[i - 1]! : row ? q[i - n]! : 0;
-    const off = (v - guess) & 0xffff;
-    out[i] = off & 255;
-    out[n * n + i] = off >> 8;
+/** A pack 1 km across, flat at 500 m, forest all over: tools/alpine/pack.py's files, before the gzip. */
+function flatPack() {
+  const [n, m] = [101, 51];
+  const file = (file: string, n: number) => ({ file, n, min: 500, bytes: 10 });
+  const meta = JSON.stringify({
+    v: 1,
+    halfM: 500,
+    marginM: 100,
+    box: [11, 47, 11.1, 47.1],
+    credits: [],
+    heights: { 10: file('h10.gz', n), 20: file('h20.gz', m) },
+    cover: { 10: file('c10.gz', n), 20: file('c20.gz', m) },
   });
-  return out;
+  const pack = core.AlpinePack.read(meta, 'low')!;
+  expect(pack.files()).toEqual(['h20.gz', 'c20.gz']);
+  pack.provide(0, new Uint8Array(m * m * 2));
+  pack.provide(
+    1,
+    Uint8Array.from({ length: m * m * 4 }, (_, i) => (i < m * m ? 255 : 0)),
+  );
+  return pack;
 }
 
-test('heights come back as packed, cliffs too', () => {
-  const n = 5;
-  const heights = Array.from({ length: n * n }, (_, i) => 500 + ((i * 7919) % 3000) + (i % 10) / 10);
-  const back = decodeHeights(encode(heights, n, 500), n, 500);
-  heights.forEach((h, i) => {
-    expect(back[i]).toBeCloseTo(h, 1);
-  });
-  expect(() => decodeHeights(new Uint8Array(3), n, 0)).toThrow();
+test('a pack read, planted off what is painted, and seen', () => {
+  const pack = flatPack();
+  expect(Array.from(pack.box!)).toEqual([11, 47, 11.1, 47.1]);
+  const land = pack.land();
+  expect([land.n, land.heights()[7], land.coverN, land.farHalfM]).toEqual([51, 500, 51, undefined]);
+  expect(Array.from(land.normals().sizes)).toEqual([51, 25, 12, 6, 3, 1]);
+  // The north half is painted.
+  const [width, height] = [8, 8];
+  const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) => (i < width * 4 * 4 && i % 4 === 0 ? 200 : 255));
+  land.growForest(new Float64Array(0), width, paintedBits({ data, width, height }));
+  expect(land.plots).toBe(9);
+  const trees = Array.from({ length: 9 }, (_, k) => Array.from(land.plant(k))).flat();
+  expect(trees.length).toBeGreaterThan(4000);
+  for (let i = 0; i < trees.length; i += 4) expect(trees[i + 1]).toBeGreaterThanOrEqual(32767);
+  // From straight above, by a matrix that shows everything within 1 km.
+  const all = Float64Array.from([1e-3, 0, 0, 0, 0, 0, 1e-4, 0, 0, 1e-3, 0, 0, 0, 0, 0, 1]);
+  const seen = land.seen(all, Float64Array.of(0, 1500, 0), 1);
+  expect(seen.nearCounts.reduce((a, b) => a + b, 0)).toBe(seen.near.length / 4);
+  expect(seen.plots.length).toBe(9 * 3);
+  expect(seen.far.length).toBe(0);
+  land.free();
 });
 
-test('normals lean downhill, down to one point', () => {
-  const n = 9;
-  const heights = Float32Array.from({ length: n * n }, (_, i) => (i % n) * 10); // rising east, 45 degrees
-  const levels = normalLevels({ n, heights }, 40);
-  const middle = (4 * n + 4) * 2;
-  expect(levels[0]!.data[middle]).toBe(-90); // 127 · sin 45°
-  expect(levels[0]!.data[middle + 1]).toBe(0);
-  expect(levels.map((l) => l.n)).toEqual([9, 4, 2, 1]);
-});
-
-test('trees stand on the land, in the forest, off what is kept clear, the same each time', () => {
-  const halfM = 400;
-  const n = 81;
-  const near = { n, heights: Float32Array.from({ length: n * n }, (_, i) => 1000 + (i % n)) };
-  // Forest on the west half.
-  const cover = { n, rgba: Uint8Array.from({ length: n * n * 4 }, (_, i) => (i % 4 === 0 && (i / 4) % n < 40 ? 255 : 0)) };
-  const land = { halfM, near, cover, tier: TIERS.high } as AlpineLand;
-  const forest = growForest(land, (_, z) => Math.abs(z) < 20);
-  expect(forest.plots.length).toBe(2);
-  const plot = forest.plots[0]!;
-  const trees = plot.trees();
-  expect(trees).toEqual(plot.trees());
-  expect(trees.length / 4).toBeGreaterThan((PLOT_M / TIERS.high.treeStepM) ** 2 * 0.8);
-  for (let i = 0; i < trees.length; i += 4) {
-    const [x, z] = [(trees[i]! / 65535) * 2 * halfM - halfM, (trees[i + 1]! / 65535) * 2 * halfM - halfM];
-    expect(x).toBeLessThan(5);
-    expect(Math.abs(z)).toBeGreaterThan(19.9);
-    expect(Math.abs(trees[i + 2]! / 10 + forest.base - squareAt(near, halfM, x, z))).toBeLessThan(0.2);
-  }
+test('a pack it cannot read is none', () => {
+  expect(core.AlpinePack.read('<!doctype html>', 'low')).toBeUndefined();
+  expect(() => flatPack().provide(0, new Uint8Array(3))).toThrow();
 });
