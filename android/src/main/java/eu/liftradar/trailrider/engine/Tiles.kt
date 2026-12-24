@@ -2,6 +2,8 @@ package eu.liftradar.trailrider.engine
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import eu.liftradar.trailrider.core.AlpineQuality
+import eu.liftradar.trailrider.core.ResortLoader
 import eu.liftradar.trailrider.core.TileRequest
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -52,6 +54,63 @@ object Tiles {
         }
     }
 
+    /** The resort's terrain pack at `quality`, handed to `loader` before its `prepare`: true once all of it is in, and
+     *  the land is the pack's; false without one (or without a signal), and the resort is drawn from elevation tiles.
+     *  Its files are kept in `cacheDir` with the tiles, under the names `kept` hears (to keep them offline); their
+     *  addresses have their contents' hash, so only meta.json is asked for again, its copy used when that fails.
+     *  Call it off the main thread. */
+    suspend fun terrain(loader: ResortLoader, quality: AlpineQuality, kept: (String) -> Unit = {}): Boolean {
+        val address = loader.terrainMetaUrl()
+        val copy = cached(address)
+        val fetched = fetch(address, TILE_TIMEOUT_MS)
+        if (fetched?.first == HttpURLConnection.HTTP_NOT_FOUND) return false
+        val meta = fetched?.second?.also { keep(it, copy) } ?: read(copy) ?: return false
+        val files = loader.terrainFiles(meta.decodeToString(), quality)
+        if (files.isEmpty()) return false
+        kept(cacheName(address))
+        files.forEach { kept(cacheName(it.url)) }
+        return coroutineScope {
+            files.map { file ->
+                async {
+                    val at = cached(file.url)
+                    if (read(at)?.let { loader.provideTerrain(file.name, it) } == true) return@async true
+                    val data = fetch(file.url, 4 * TILE_TIMEOUT_MS)?.second ?: return@async false
+                    loader.provideTerrain(file.name, data).also { if (it) keep(data, at) }
+                }
+            }.awaitAll().all { it }
+        }
+    }
+
+    /** The name a file is kept under in `cacheDir`. */
+    fun cacheName(url: String): String = url.substringAfter("://").replace('/', '_')
+
+    private fun cached(url: String): java.io.File? = cacheDir?.let { java.io.File(it, cacheName(url)) }
+
+    private fun read(file: java.io.File?): ByteArray? = file?.let { runCatching { it.readBytes() }.getOrNull() }
+
+    private fun keep(data: ByteArray, file: java.io.File?) {
+        if (file == null) return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = java.io.File(file.path + ".tmp")
+            tmp.writeBytes(data)
+            tmp.renameTo(file)
+        }
+    }
+
+    /** What an address answers and, when that's a success, its body; null without an answer. */
+    private fun fetch(url: String, timeoutMs: Int): Pair<Int, ByteArray?>? = try {
+        val connection = open(url, timeoutMs)
+        try {
+            val status = connection.responseCode
+            status to if (status in 200..299) connection.inputStream.use { it.readBytes() } else null
+        } finally {
+            connection.disconnect()
+        }
+    } catch (_: IOException) {
+        null
+    }
+
     private fun open(url: String, timeoutMs: Int): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = timeoutMs
         readTimeout = timeoutMs
@@ -71,7 +130,7 @@ object Tiles {
 
     /** A PNG's pixels as RGBA, untouched by color management or premultiplying; from `cacheDir` when it's there. */
     fun png(url: String): ByteArray? {
-        val kept = cacheDir?.let { java.io.File(it, url.substringAfter("://").replace('/', '_')) }
+        val kept = cached(url)
         val bytes = kept?.takeIf { it.exists() }?.readBytes() ?: try {
             val connection = open(url, TILE_TIMEOUT_MS)
             try {
@@ -83,14 +142,7 @@ object Tiles {
         } catch (_: IOException) {
             return null
         }.also { fetched ->
-            kept?.let { file ->
-                runCatching {
-                    file.parentFile?.mkdirs()
-                    val tmp = java.io.File(file.path + ".tmp")
-                    tmp.writeBytes(fetched)
-                    tmp.renameTo(file)
-                }
-            }
+            keep(fetched, kept)
         }
         val options = BitmapFactory.Options().apply {
             inPreferredConfig = Bitmap.Config.ARGB_8888
