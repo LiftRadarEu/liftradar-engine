@@ -9,8 +9,10 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import androidx.compose.ui.graphics.Color
 import eu.liftradar.trailrider.Look
+import eu.liftradar.trailrider.core.AlpinePace
 import eu.liftradar.trailrider.core.Frame
 import eu.liftradar.trailrider.core.Ground
+import eu.liftradar.trailrider.core.PaceFound
 import eu.liftradar.trailrider.core.PisteShape
 import eu.liftradar.trailrider.core.Scene
 import eu.liftradar.trailrider.core.Sizing
@@ -44,6 +46,21 @@ class DayRenderer(
     /** Hears a picture of the day once the panorama is on ([PICTURE_AT_S] in), for Biblioteka's card; then let go. */
     @Volatile
     var onPicture: ((Bitmap) -> Unit)? = null
+
+    /** Hears, on the GL thread, what the alpine map's frames take while the camera moves (AlpinePace), as it changes
+     *  how much of it is drawn. */
+    @Volatile
+    var onPace: ((PaceFound) -> Unit)? = null
+    private val pace = AlpinePace()
+    /** Whether the last frame's camera moved, and nothing else took its time (shadows drawn, a forest planted). */
+    private var paced = false
+    /** Whether the last frame drew shadows: the sun moved. */
+    private var shaded = false
+
+    /** A resort's real land and forest, drawn in place of the grid; null without a terrain pack. */
+    internal var alpine: AlpineLayer? = null
+        private set
+
     /** The realistic map (docs/realistic-plan.md): its land, sky, model light and finish. */
     private val realistic = scene.world() == World.REALISTIC
     private val snow = scene.ground() == Ground.SNOW
@@ -92,6 +109,7 @@ class DayRenderer(
     private var lightSize = 0
     private var tracks = 0
     private var tracksFb = 0
+    private var untracked = false
     private var map = 0
     /** What a tap picked, marked (Scene.pickedCables, pickedPiste): its cables, its piste's mask; and the
      * Frame's `marked` they're of, -1 till the first frame fetches them. */
@@ -197,7 +215,10 @@ class DayRenderer(
             realistic -> GeneratedShaders.Terrain.REAL_SNOW_FRAGMENT
             else -> GeneratedShaders.Terrain.TOON_FRAGMENT
         }
-        terrain = Program(GeneratedShaders.Terrain.TERRAIN_VERTEX, style)
+        // A fresh surface: nothing of the last one's is left.
+        val alpine = scene.alpine()?.let { AlpineLayer(it) }
+        this@DayRenderer.alpine = alpine
+        if (alpine == null) terrain = Program(GeneratedShaders.Terrain.TERRAIN_VERTEX, style)
         landBuffer = UniformBuffer(landParams.floats.size)
         realBuffer = UniformBuffer(realParams.floats.size)
         // The grooves, from shared/shaders/groove.wgsl; the trails and cables, from lines.wgsl.
@@ -220,17 +241,18 @@ class DayRenderer(
         empty = newVertexArray()
 
         yield(Unit)
+        alpine?.let { yieldAll(it.setUp()) }
         // The land, and its light map at twice the grid's resolution.
         val land = scene.terrain()
         n = land.n.toInt()
         spacing = land.spacing
         heights = floatTexture(n, n, 1, direct(land.heights))
         topHeight = direct(land.heights).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { b -> (0 until b.limit()).maxOfOrNull { b[it] } ?: 0f }
-        gridIndices = gridIndices(n)
+        if (alpine == null) gridIndices = gridIndices(n)
         yield(Unit)
         snowNames = SnowNames.of(scene)
         yield(Unit)
-        lightSize = 2 * (n - 1)
+        lightSize = alpine?.info?.lightPx?.toInt() ?: (2 * (n - 1))
         lightSun.forEach { it.fill(Float.NaN) }
         nextStrip = 0
         light = colorTexture(lightSize, lightSize)
@@ -238,6 +260,7 @@ class DayRenderer(
         yield(Unit)
         tracks = colorTexture(TRACKS_SIZE, TRACKS_SIZE)
         tracksFb = framebufferFor(tracks)
+        untracked = false
         map = mapTexture()
         yield(Unit)
         // A fresh surface: what's marked is fetched again with the first frame.
@@ -344,6 +367,12 @@ class DayRenderer(
         perf.begin()
         val now = System.nanoTime()
         val dt = if (last == 0L) 0.0 else (now - last) / 1e9
+        if (paced) {
+            pace.frame(dt * 1000)?.let { found ->
+                alpine?.detail = found.detail
+                onPace?.invoke(found)
+            }
+        }
         last = now
         val wDp = width / density
         val hDp = height / density
@@ -352,6 +381,8 @@ class DayRenderer(
         perf.coreEnd()
         onFrame(f)
         draw(f, (now / 1e9 % 10_000).toFloat())
+        // The time to the next frame is this one's, when the next is drawn at once.
+        paced = alpine?.growing == false && !f.still && !shaded
         onPicture?.let { hear ->
             if (f.clipS >= PICTURE_AT_S && width > 0 && height > 0) {
                 onPicture = null
@@ -402,10 +433,14 @@ class DayRenderer(
         glBindVertexArray(empty)
 
         // The grooves skied so far, max-blended so crossing tracks don't dig deeper than one.
-        glBindFramebuffer(GL_FRAMEBUFFER, tracksFb)
-        glViewport(0, 0, TRACKS_SIZE, TRACKS_SIZE)
-        glClearColor(0f, 0f, 0f, 0f)
-        glClear(GL_COLOR_BUFFER_BIT)
+        if (!untracked) {
+            glBindFramebuffer(GL_FRAMEBUFFER, tracksFb)
+            glViewport(0, 0, TRACKS_SIZE, TRACKS_SIZE)
+            glClearColor(0f, 0f, 0f, 0f)
+            glClear(GL_COLOR_BUFFER_BIT)
+            // A resort on its own has no tracks to draw: cleared once.
+            untracked = maxCount == 0
+        }
         if (!perf.skip("tracks") && snow && f.grooveHalfM > 0 && maxCount > 0) {
             glEnable(GL_BLEND)
             glBlendEquation(GL_MAX)
@@ -454,17 +489,16 @@ class DayRenderer(
             writeReal(invViewProj)
             realBuffer.write(realParams.floats)
         }
-        terrain.use()
-        bindLand(terrain)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_LIGHT, 1, light)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_TRACKS, 2, tracks)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_MAP, 3, map)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_LOOK, 4, look)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_DETAIL, 5, detail)
-        terrain.texture(GeneratedShaders.Terrain.TEXTURE_PICKED, 6, picked)
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gridIndices)
-        if (!perf.skip("terrain")) glDrawElements(GL_TRIANGLES, (n - 1) * (n - 1) * 6, GL_UNSIGNED_INT, 0)
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+        val alpine = alpine
+        if (alpine != null) {
+            if (!perf.skip("terrain")) alpine.draw(f, ::bindSurface)
+        } else {
+            terrain.use()
+            bindSurface(terrain)
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gridIndices)
+            if (!perf.skip("terrain")) glDrawElements(GL_TRIANGLES, (n - 1) * (n - 1) * 6, GL_UNSIGNED_INT, 0)
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0)
+        }
         // The realistic map's sky, on the far plane: only where the land left the depth clear.
         if (realistic) {
             glDepthFunc(GL_LEQUAL)
@@ -517,7 +551,10 @@ class DayRenderer(
         glDisable(GL_CULL_FACE)
         glBindFramebuffer(GL_READ_FRAMEBUFFER, msaaFb)
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolvedFb)
+        // The depth, and once resolved the samples, aren't read again: they needn't be written out of the GPU's tiles.
+        glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 1, intArrayOf(GL_DEPTH_ATTACHMENT), 0)
         glBlitFramebuffer(0, 0, width, height, 0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_NEAREST)
+        glInvalidateFramebuffer(GL_READ_FRAMEBUFFER, 1, intArrayOf(GL_COLOR_ATTACHMENT0), 0)
         if (!fantasy && !realistic) {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, resolvedFb)
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0)
@@ -553,15 +590,7 @@ class DayRenderer(
                 glBindFramebuffer(GL_FRAMEBUFFER, lightFb)
                 glViewport(0, 0, lightSize, lightSize)
                 glEnable(GL_SCISSOR_TEST)
-                shadow.use()
-                shadowParams.sunDir(sunDir)
-                shadowParams.spacing = spacing
-                shadowParams.lightSize = lightSize.toFloat()
-                shadowParams.top = topHeight
-                shadowParams.n = n
-                shadowBuffer.write(shadowParams.floats)
-                shadow.block(GeneratedShaders.Shadow.BLOCK_SHADOW, 0, shadowBuffer)
-                shadow.texture(GeneratedShaders.Shadow.TEXTURE_HEIGHTS, 0, heights)
+                alpine?.useShadow(sunDir, heights, n, spacing, lightSize) ?: useShadow(sunDir)
             }
             val from = lightSize * strip / SHADOW_STRIPS
             val to = lightSize * (strip + 1) / SHADOW_STRIPS
@@ -571,7 +600,20 @@ class DayRenderer(
             nextStrip = (strip + 1) % SHADOW_STRIPS
             drawn++
         }
+        shaded = drawn > 0
         if (drawn > 0) glDisable(GL_SCISSOR_TEST)
+    }
+
+    private fun useShadow(sunDir: FloatArray) {
+        shadow.use()
+        shadowParams.sunDir(sunDir)
+        shadowParams.spacing = spacing
+        shadowParams.lightSize = lightSize.toFloat()
+        shadowParams.top = topHeight
+        shadowParams.n = n
+        shadowBuffer.write(shadowParams.floats)
+        shadow.block(GeneratedShaders.Shadow.BLOCK_SHADOW, 0, shadowBuffer)
+        shadow.texture(GeneratedShaders.Shadow.TEXTURE_HEIGHTS, 0, heights)
     }
 
     /** Two triangles a cell of the n×n grid, as indices of its points (row-major). */
@@ -597,6 +639,17 @@ class DayRenderer(
         program.block(GeneratedShaders.Terrain.BLOCK_LAND, 0, landBuffer)
         program.block(GeneratedShaders.Terrain.BLOCK_REAL, 1, realBuffer)
         program.texture(GeneratedShaders.Terrain.TEXTURE_HEIGHTS, 0, heights)
+    }
+
+    /** All that shades the land, the grid's (terrain.wgsl) or the alpine map's (alpine.wgsl, which has the same names). */
+    private fun bindSurface(program: Program) {
+        bindLand(program)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_LIGHT, 1, light)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_TRACKS, 2, tracks)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_MAP, 3, map)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_LOOK, 4, look)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_DETAIL, 5, detail)
+        program.texture(GeneratedShaders.Terrain.TEXTURE_PICKED, 6, picked)
     }
 
     /** The realistic map's numbers (look.json realistic.tuning), its sky's ray and its detail tile's frame. */
@@ -648,6 +701,9 @@ class DayRenderer(
         val m = viewProj
         val focal = kotlin.math.sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]) * height / 2
         val farBelow = farBelowPx(height)
+        // On the alpine map, seen from low down over a whole valley, nothing too small to see (meshes.ts LEAST_PX); a
+        // status ball (models.wgsl) keeps its size on screen.
+        val leastBelow = if (alpine != null) LEAST_PX * density else 0f
         for (i in 0 until layer.count) {
             val o = i * INSTANCE_FLOATS
             val x = all[o]; val y = all[o + 1]; val z = all[o + 2]
@@ -660,6 +716,7 @@ class DayRenderer(
             }
             if (!inside) continue
             val w = m[3] * x + m[7] * y + m[11] * z + m[15]
+            if (w > 0 && all[o + 7] < STATUS_BALL && radius * focal < leastBelow * w) continue
             if (w > 0 && radius * focal < farBelow * w) far.put(all, o, INSTANCE_FLOATS) else near.put(all, o, INSTANCE_FLOATS)
         }
         near.flip()
@@ -951,6 +1008,8 @@ class DayRenderer(
         const val PICTURE_W = 480
         const val PICTURE_H = 270
         const val SAMPLES = 4
+        const val LEAST_PX = 0.6f
+        const val STATUS_BALL = 9.5f // an instance's material from here on
         const val SHADOW_STRIPS = 8
         val SUN_JUMP = kotlin.math.cos(Math.toRadians(1.0)).toFloat() // further than this, all strips at once
         const val TRACKS_SIZE = 2048

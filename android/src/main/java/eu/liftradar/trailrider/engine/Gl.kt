@@ -69,7 +69,8 @@ class UniformBuffer(floats: Int) {
 
     init {
         glBindBuffer(GL_UNIFORM_BUFFER, id)
-        glBufferData(GL_UNIFORM_BUFFER, floats * 4, null, GL_DYNAMIC_DRAW)
+        // A block's size is whole vec4s (std140), and a buffer smaller than its block isn't drawn from.
+        glBufferData(GL_UNIFORM_BUFFER, (floats + 3) / 4 * 16, null, GL_DYNAMIC_DRAW)
         glBindBuffer(GL_UNIFORM_BUFFER, 0)
     }
 

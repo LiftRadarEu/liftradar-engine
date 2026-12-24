@@ -1350,6 +1350,13 @@ struct TerrainParams {
     float trackStep;
     uint n;
 };
+struct AlpineParams {
+    float halfM;
+    float treesM;
+    float hazeM;
+    float treeBase;
+    float cut;
+};
 struct AlpineOut {
     vec4 pos;
     vec3 world;
@@ -1359,6 +1366,8 @@ const uint SIDE = 65u;
 layout(std140) uniform B_land { TerrainParams u_land; };
 
 uniform highp sampler2D t_heights;
+
+layout(std140) uniform B_alpine { AlpineParams u_alpine; };
 
 layout(location = 0) in vec4 _p2vs_location0;
 smooth out vec3 _vs2fs_location0;
@@ -1390,25 +1399,32 @@ ivec2 cellOf(uint v_1, vec2 first, int n) {
     return min(max((ivec2(first) + ivec2((k % 65), (k / 65))), ivec2(0)), ivec2((n - 1)));
 }
 
+float rimOf(vec2 xz) {
+    float _e8 = u_alpine.halfM;
+    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
+    float _e14 = u_alpine.cut;
+    return (_e14 * smoothstep(0.41, 0.49, edge));
+}
+
 void main() {
     uint v = uint(gl_VertexID);
     vec4 piece = _p2vs_location0;
     AlpineOut out_ = AlpineOut(vec4(0.0), vec3(0.0));
     int _e3 = gridN();
     ivec2 _e4 = cellOf(v, piece.xy, _e3);
-    float drop = ((v >= 4225u) ? piece.z : 0.0);
-    float _e16 = u_land.spacing;
-    float _e18 = halfSize();
-    float _e22 = heightAtCell(_e4.x, _e4.y);
-    float _e28 = u_land.spacing;
-    float _e30 = halfSize();
-    out_.world = vec3(((float(_e4.x) * _e16) - _e18), (_e22 - drop), ((float(_e4.y) * _e28) - _e30));
-    mat4x4 _e36 = u_land.viewProj;
-    vec3 _e38 = out_.world;
-    out_.pos = (_e36 * vec4(_e38, 1.0));
-    AlpineOut _e42 = out_;
-    gl_Position = _e42.pos;
-    _vs2fs_location0 = _e42.world;
+    float _e8 = u_land.spacing;
+    float _e10 = halfSize();
+    vec2 at = ((vec2(_e4) * _e8) - vec2(_e10));
+    float _e14 = rimOf(at);
+    float drop = ((v >= 4225u) ? (piece.z * (1.0 - _e14)) : 0.0);
+    float _e27 = heightAtCell(_e4.x, _e4.y);
+    out_.world = vec3(at.x, (_e27 - drop), at.y);
+    mat4x4 _e34 = u_land.viewProj;
+    vec3 _e36 = out_.world;
+    out_.pos = (_e34 * vec4(_e36, 1.0));
+    AlpineOut _e40 = out_;
+    gl_Position = _e40.pos;
+    _vs2fs_location0 = _e40.world;
     return;
 }
 """
@@ -1557,20 +1573,20 @@ float pisteMaskAt(vec2 uv) {
     return smoothstep(0.04, 0.15, (1.0 - min(min(c.x, c.y), c.z)));
 }
 
-vec2 onSquare(vec2 xz, float half_, uvec2 texels) {
+float rimOf(vec2 xz) {
+    float _e8 = u_alpine.halfM;
+    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
+    float _e14 = u_alpine.cut;
+    return (_e14 * smoothstep(0.41, 0.49, edge));
+}
+
+vec2 onSquare(vec2 xz_1, float half_, uvec2 texels) {
     vec2 n_1 = vec2(texels);
-    return ((((((xz / vec2(half_)) * 0.5) + vec2(0.5)) * (n_1 - vec2(1.0))) + vec2(0.5)) / n_1);
+    return ((((((xz_1 / vec2(half_)) * 0.5) + vec2(0.5)) * (n_1 - vec2(1.0))) + vec2(0.5)) / n_1);
 }
 
 vec3 unpacked(vec2 slope) {
     return normalize(vec3(slope.x, sqrt(max((1.0 - dot(slope, slope)), 0.01)), slope.y));
-}
-
-float rimOf(vec2 xz_1) {
-    float _e8 = u_alpine.halfM;
-    float edge = (max(abs(xz_1.x), abs(xz_1.y)) / (2.0 * _e8));
-    float _e14 = u_alpine.cut;
-    return (_e14 * smoothstep(0.41, 0.49, edge));
 }
 
 vec3 throughAir(vec3 rgb_1, vec3 world, float clear) {

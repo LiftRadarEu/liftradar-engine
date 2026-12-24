@@ -25,7 +25,8 @@ struct AlpineOut {
 }
 
 // A piece's points are numbered row by row, then again for its skirt: the same points let down, which hides the
-// gaps where pieces of different detail meet.
+// gaps where pieces of different detail meet. It shortens to nothing where the land melts into the sky, under whose edge
+// it would hang in sight.
 fn cellOf(v: u32, first: vec2f, n: i32) -> vec2i {
   let k = i32(v % (SIDE * SIDE));
   return clamp(vec2i(first) + vec2i(k % i32(SIDE), k / i32(SIDE)), vec2i(0), vec2i(n - 1));
@@ -34,9 +35,10 @@ fn cellOf(v: u32, first: vec2f, n: i32) -> vec2i {
 @vertex
 fn nearVertex(@builtin(vertex_index) v: u32, @location(0) piece: vec4f) -> AlpineOut {
   let cell = cellOf(v, piece.xy, gridN());
-  let drop = select(0.0, piece.z, v >= SIDE * SIDE);
+  let at = vec2f(cell) * land.spacing - halfSize();
+  let drop = select(0.0, piece.z * (1.0 - rimOf(at)), v >= SIDE * SIDE);
   var out: AlpineOut;
-  out.world = vec3f(f32(cell.x) * land.spacing - halfSize(), heightAtCell(cell.x, cell.y) - drop, f32(cell.y) * land.spacing - halfSize());
+  out.world = vec3f(at.x, heightAtCell(cell.x, cell.y) - drop, at.y);
   out.pos = land.viewProj * vec4f(out.world, 1.0);
   return out;
 }

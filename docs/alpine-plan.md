@@ -2,7 +2,8 @@
 
 A resort on its own land as it is: terrain from national surveys and its real forest, a cut-out piece that melts
 into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in the resort viewer with
-`alpine: '<where the packs are>'`, and on the iPhone (Metal), not yet on Android; a resort with no pack is drawn as before. What it is made of comes from the core
+`alpine: '<where the packs are>'`, on the iPhone (Metal) and on Android (OpenGL ES
+3.0); a resort with no pack is drawn as before. What it is made of comes from the core
 (`core/trailrider-core/src/alpine/`), which the phones have too ([below](#the-phones)).
 
 - **Packs**: `tools/alpine/pack.py <country>/<id> --out web/public/alpine` (its header has the files and their
@@ -16,7 +17,7 @@ into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in t
   `Quality::tier` in `alpine/mod.rs` says what each quality (`high`, `medium`, `low`) loads and draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
   then, on the next visit, the quality below.
 - **Drawing**: `alpineLayer.ts` (the land in pieces by distance, the shadows, worked out only when the sun moves),
-  the iPhone's `AlpineLayer.swift`. The shaders are shared (`shared/shaders/alpine.wgsl`, `alpine_shadow.wgsl`, over
+  the phones' `AlpineLayer.swift` and `AlpineLayer.kt`. The shaders are shared (`shared/shaders/alpine.wgsl`, `alpine_shadow.wgsl`, over
   `land.wgsl`, which they share with `terrain.wgsl`); only the mountains round it are the web's own
   (`alpineShaders.ts`). In the core: which pieces and plots a frame shows (`alpine/view.rs`), and the trees, planted plot
   by plot as the camera nears (`alpine/forest.rs`).
@@ -39,26 +40,39 @@ into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in t
 
 ## The phones
 
-The iPhone draws it. Android's OpenGL ES renderer doesn't yet: **until an engine release says it does, the Android app
-must not hand a pack over**, as the scene it gets is made for a renderer that draws it.
+Both draw it, a resort without a pack as before. **An app must not hand a pack to an engine before the release that has
+this** (0.7.1 and older): the scene it gets is made for a renderer that draws it.
 
 An iPhone 16 Pro (iOS 27.3) turning the map holds its 60 frames a second in Hintertux at `low`, `medium` and `high`, and
 in Kitzbühel and Špindlerův Mlýn at `medium`, the one it picks, from afar and low over the forest; a frame takes its GPU
 7 to 11 ms there. Dragging the sun's hour quickly, which draws the shadows again, takes Kitzbühel down to 47.
 A frame is one pass, whose samples and depth never leave the GPU's tiles.
 
+A Galaxy A16 (Android 16, 4 GB, a weak phone) picks `low`. Frames a second, the map turning:
+
+| | with a pack, from afar | close | hour dragged | without a pack, from afar | close |
+| --- | --- | --- | --- | --- | --- |
+| Hintertux | 60 | 60 | 52 | 19 | 35 |
+| Špindlerův Mlýn | 58 | 60 | 33 | 14 | 23 |
+| Kitzbühel | 60 | 41 | 16 | 11 | 23 |
+
+At `medium` it has 41 and 35 in Hintertux. The map with a pack is quicker as its land is drawn in pieces and at 1.5 pixels
+a dp, not the screen's 2.8. At `high`, more than it can draw, it drew less and less and then said so (`onSlow`).
+
 What `trailrider-ffi` gives (all of it before `ResortLoader.prepare`):
 
 1. `terrain_meta_url()`: fetch it; a 404 is a resort without a pack, drawn as today with nothing else to do.
 2. `terrain_files(meta, quality)`: the files of that quality (`name`, `url`, `bytes`). `quality` is
-   `guess_alpine_quality(memory_gb, cores, apple)`, or what the app kept from last time.
+   `guess_alpine_quality(memory_gb, cores, apple)`, or what the app kept from last time. On Android the memory is
+   `ActivityManager.MemoryInfo.totalMem` over 2³⁰.
 3. `provide_terrain(name, data)` for each, gzipped or not; false is a broken file, to fetch again. With all of them the
    land is the pack's, on its own `box`, and `prepare` asks for no height tiles. With one missing the resort is drawn as today.
 4. `terrain_credits()`: the pack's sources.
 
 `Scene.alpine()` is then the land, forest and what of them a frame shows (`AlpineMap`), for the renderers.
 
-On the iPhone `Tiles.terrain(loader, quality:, kept:)` does steps 1 to 3, with the files kept in `Tiles.cacheDirectory`.
+`Tiles.terrain(loader, quality, kept)` does steps 1 to 3 on both, with the files kept in `Tiles.cacheDirectory` (iPhone)
+or `Tiles.cacheDir` (Android).
 
 What an app changes when it takes the release:
 
@@ -68,14 +82,15 @@ What an app changes when it takes the release:
   picture, whenever they change. The app draws the marks and has their switch. A `when` or `switch` of its own over
   `LabelKind` needs the new case.
 - **Credits**: "Terrain: Mapterhorn, ESA WorldCover" on the map, linking to https://liftradar.eu/sources#terrain.
-- **Offline copies** (`Tiles.terrain`'s `kept` hears the names on the iPhone): keep `meta.json` and that quality's files with the resort's tiles. A file's name has its content's
-  hash, so one already kept never needs fetching again; `meta.json` does, and files it no longer names can go.
+- **Offline copies**: keep `meta.json` and that quality's files with the resort's tiles, under the names `kept` hears
+  (`Tiles.cacheName`). A file's name has its content's hash, so one already kept never needs fetching again;
+  `meta.json` does, and files it no longer names can go.
 - **Quality**: `OrbitPreview` draws less of the map while its frames are slow. When even the least is too much, its
   `onSlow` gives the quality to load the next time, for the app to keep.
 
 ## Before it goes on the site
 
-- Measure on an older iPhone and one more Android phone.
+- Measure on an older iPhone and a middling Android phone.
 - The forest painted far away is smooth. The apps' map without a pack still has the cartoon houses.
 - Packs for every resort. The first three (Hintertux, Kitzbühel, Špindlerův Mlýn) are served from the Worker
   `liftradar-terrain`, which the site's repo deploys (its DEVELOPMENT.md, "Terrain packs").

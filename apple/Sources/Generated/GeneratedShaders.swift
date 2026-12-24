@@ -1338,29 +1338,29 @@ metal::int2 cellOf(
     return metal::clamp(as_type<metal::int2>(as_type<metal::uint2>(naga_f2i32(first)) + as_type<metal::uint2>(metal::int2(naga_mod(k, 65), naga_div(k, 65)))), metal::int2(0), metal::int2(as_type<int>(as_type<uint>(n) - as_type<uint>(1))));
 }
 
-metal::float2 onSquare(
+float rimOf(
     metal::float2 xz,
+    constant AlpineParams& alpine
+) {
+    float _e8 = alpine.halfM;
+    float edge = metal::max(metal::abs(xz.x), metal::abs(xz.y)) / (2.0 * _e8);
+    float _e14 = alpine.cut;
+    return _e14 * metal::smoothstep(0.41, 0.49, edge);
+}
+
+metal::float2 onSquare(
+    metal::float2 xz_1,
     float half_,
     metal::uint2 texels
 ) {
     metal::float2 n_2 = static_cast<metal::float2>(texels);
-    return (((((xz / metal::float2(half_)) * 0.5) + metal::float2(0.5)) * (n_2 - metal::float2(1.0))) + metal::float2(0.5)) / n_2;
+    return (((((xz_1 / metal::float2(half_)) * 0.5) + metal::float2(0.5)) * (n_2 - metal::float2(1.0))) + metal::float2(0.5)) / n_2;
 }
 
 metal::float3 unpacked(
     metal::float2 slope
 ) {
     return metal::normalize(metal::float3(slope.x, metal::sqrt(metal::max(1.0 - metal::dot(slope, slope), 0.01)), slope.y));
-}
-
-float rimOf(
-    metal::float2 xz_1,
-    constant AlpineParams& alpine
-) {
-    float _e8 = alpine.halfM;
-    float edge = metal::max(metal::abs(xz_1.x), metal::abs(xz_1.y)) / (2.0 * _e8);
-    float _e14 = alpine.cut;
-    return _e14 * metal::smoothstep(0.41, 0.49, edge);
 }
 
 metal::float3 throughAir(
@@ -1461,23 +1461,24 @@ vertex nearVertexOutput nearVertex(
 , uint v [[vertex_id]]
 , constant TerrainParams& land [[buffer(0)]]
 , metal::texture2d<float, metal::access::sample> heights [[texture(0)]]
+, constant AlpineParams& alpine [[buffer(2)]]
 ) {
     const auto piece = varyings.piece;
     AlpineOut out = {};
     int _e3 = gridN(land);
     metal::int2 _e4 = cellOf(v, piece.xy, _e3);
-    float drop = (v >= 4225u) ? piece.z : 0.0;
-    float _e16 = land.spacing;
-    float _e18 = halfSize(land);
-    float _e22 = heightAtCell(_e4.x, _e4.y, land, heights);
-    float _e28 = land.spacing;
-    float _e30 = halfSize(land);
-    out.world = metal::float3((static_cast<float>(_e4.x) * _e16) - _e18, _e22 - drop, (static_cast<float>(_e4.y) * _e28) - _e30);
-    metal::float4x4 _e36 = land.viewProj;
-    metal::float3 _e38 = out.world;
-    out.pos = _e36 * metal::float4(_e38, 1.0);
-    AlpineOut _e42 = out;
-    const auto _tmp = _e42;
+    float _e8 = land.spacing;
+    float _e10 = halfSize(land);
+    metal::float2 at_1 = (static_cast<metal::float2>(_e4) * _e8) - metal::float2(_e10);
+    float _e14 = rimOf(at_1, alpine);
+    float drop = (v >= 4225u) ? (piece.z * (1.0 - _e14)) : 0.0;
+    float _e27 = heightAtCell(_e4.x, _e4.y, land, heights);
+    out.world = metal::float3(at_1.x, _e27 - drop, at_1.y);
+    metal::float4x4 _e34 = land.viewProj;
+    metal::float3 _e36 = out.world;
+    out.pos = _e34 * metal::float4(_e36, 1.0);
+    AlpineOut _e40 = out;
+    const auto _tmp = _e40;
     return nearVertexOutput { _tmp.pos, _tmp.world };
 }
 

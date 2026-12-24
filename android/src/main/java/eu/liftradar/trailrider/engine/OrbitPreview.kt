@@ -44,15 +44,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import eu.liftradar.trailrider.core.AlpineQuality
 import eu.liftradar.trailrider.core.LabelKind
 import eu.liftradar.trailrider.core.Picked
 import eu.liftradar.trailrider.core.RouteEndOnScreen
 import eu.liftradar.trailrider.core.Scene
 import eu.liftradar.trailrider.core.ScreenLabel
 import eu.liftradar.trailrider.core.YouOnScreen
+import eu.liftradar.trailrider.core.alpineQualityBelow
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * A scene with an orbit camera (a resort on its own, ResortLoader's), drawn live by the phone's GPU, handled as
@@ -78,11 +81,15 @@ fun OrbitPreview(
     onPick: ((Picked?) -> Unit)? = null,
     /** The huts and restaurants on the picture, whenever they change or move, on the main thread. */
     onFood: ((List<ScreenLabel>) -> Unit)? = null,
+    /** The alpine map is slow here even with the least of it drawn: the quality to load the next time, on the main
+     *  thread. Not called at the lowest. */
+    onSlow: ((AlpineQuality) -> Unit)? = null,
 ) {
     val density = LocalDensity.current.density
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = remember(scene) { arrayOfNulls<GLSurfaceView>(1) }
     val food by rememberUpdatedState(onFood)
+    val slow by rememberUpdatedState(onSlow)
     var labels by remember(scene) { mutableStateOf(emptyList<ScreenLabel>()) }
     var you by remember(scene) { mutableStateOf<YouOnScreen?>(null) }
     var routeEnd by remember(scene) { mutableStateOf<RouteEndOnScreen?>(null) }
@@ -101,10 +108,22 @@ fun OrbitPreview(
                         var shownYou: YouOnScreen? = null
                         var shownEnd: RouteEndOnScreen? = null
                         val redraw = Runnable { requestRender() }
-                        setRenderer(DayRenderer(scene, density, again = { requestRender() }) { f ->
+                        // The alpine map's quality asks for fewer pixels than the screen has: the screen enlarges them.
+                        val alpine = scene.alpine()?.info()
+                        val drawnDensity = minOf(density, alpine?.dpr ?: density)
+                        if (drawnDensity < density) {
+                            addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+                                if (r > l && b > t) {
+                                    holder.setFixedSize(((r - l) * drawnDensity / density).roundToInt(), ((b - t) * drawnDensity / density).roundToInt())
+                                }
+                            }
+                        }
+                        lateinit var renderer: DayRenderer
+                        renderer = DayRenderer(scene, drawnDensity, again = { requestRender() }) { f ->
                             // Drawn again at once while the camera moves; while it stands still only the chairs
-                            // go round, STILL_MS later is smooth enough for them (Frame's still), till a finger moves it.
-                            if (f.still) {
+                            // go round, STILL_MS later is smooth enough for them (Frame's still), till a finger moves it. Nor
+                            // while there's forest still to plant.
+                            if (f.still && renderer.alpine?.growing != true) {
                                 surface.removeCallbacks(redraw)
                                 surface.postDelayed(redraw, STILL_MS)
                             } else {
@@ -133,7 +152,17 @@ fun OrbitPreview(
                                 drawn = true
                                 surface.post { onDrawn?.invoke() }
                             }
-                        })
+                        }
+                        alpine?.let { alpineQualityBelow(it.quality) }?.let { less ->
+                            var told = false
+                            renderer.onPace = { found ->
+                                if (found.tooMuch && !told) {
+                                    told = true
+                                    surface.post { slow?.invoke(less) }
+                                }
+                            }
+                        }
+                        setRenderer(renderer)
                         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                         val touches = OrbitTouches(scene, density, context, { onMove }) { onPick }
                         setOnTouchListener { v, e ->
