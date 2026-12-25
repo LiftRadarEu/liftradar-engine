@@ -3,6 +3,8 @@ package eu.liftradar.trailrider.engine
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import eu.liftradar.trailrider.core.AlpineQuality
+import eu.liftradar.trailrider.core.CoreException
+import eu.liftradar.trailrider.core.DayLoader
 import eu.liftradar.trailrider.core.ResortLoader
 import eu.liftradar.trailrider.core.TerrainFile
 import eu.liftradar.trailrider.core.TileRequest
@@ -57,6 +59,32 @@ object Tiles {
                 }.awaitAll()
             }
             round++
+        }
+    }
+
+    /** How long the map's forest is waited for: the day plays without it rather than later. */
+    const val FOREST_TIMEOUT_MS = 8_000
+
+    /** A ski day's forest from OpenFreeMap's tiles, handed to `loader` before its `scene`: true once all of it is in,
+     *  and its credit (OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors) is to be shown; false on a ride, or
+     *  without a signal, and the forest is made up. Call it off the main thread. */
+    suspend fun forest(loader: DayLoader): Boolean {
+        val tilejson = loader.forestTilejsonUrl()?.let { fetch(it, FOREST_TIMEOUT_MS)?.second } ?: return false
+        val tiles = try {
+            loader.forestTiles(tilejson.decodeToString())
+        } catch (_: CoreException) {
+            return false
+        }
+        val gate = Semaphore(PARALLEL)
+        return tiles.isNotEmpty() && coroutineScope {
+            tiles.map { tile ->
+                async {
+                    gate.withPermit {
+                        val pbf = fetch(tile.url, FOREST_TIMEOUT_MS)?.second
+                        pbf != null && loader.provideForest(tile.zoom, tile.x, tile.y, pbf)
+                    }
+                }
+            }.awaitAll().all { it }
         }
     }
 

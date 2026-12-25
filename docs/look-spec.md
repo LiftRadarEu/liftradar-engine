@@ -67,7 +67,8 @@ Wynik `L` to 0 w pełnym cieniu, 1 w pełnym świetle, z trzema wąskimi przejś
 - `runo = mix(1, S.forest.tint, smoothstep(S.forest.from, S.forest.to, las))`, a
   `zagłębienie = mix(1, S.forest.hollow, 1 − smoothstep(S.forest.hollowTo, S.forest.hollowFrom, niebo))`. `las` (kanał a) i
   `niebo` (kanał r) są z tekstury rdzenia nad terenem (`terrain_look.rs`): każde drzewo robi las z ziemi w promieniu
-  `pines.floorPx`. Drzewostany są te same w każdym stylu (`woods.rs`).
+  `pines.floorPx`. Las jest ten sam w każdym stylu: z mapy (`forest_map.rs`), a bez niej
+  wymyślony (`woods.rs`).
 - `rock = mix(S.rock.shade, S.rock.lit·sunColor, L)`
 - `bare = smoothstep(S.rock.steepFrom, S.rock.steepTo, n.y)`: skała tam, gdzie zbocze jest za strome
   na śnieg.

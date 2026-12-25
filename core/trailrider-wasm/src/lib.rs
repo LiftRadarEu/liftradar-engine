@@ -8,6 +8,7 @@
 pub mod alpine;
 mod boundary;
 pub mod camera;
+pub mod forest_map;
 pub mod gpx;
 pub mod ground_text;
 pub mod heights;

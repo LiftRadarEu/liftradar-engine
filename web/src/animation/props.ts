@@ -1,10 +1,11 @@
 // What stands on the land around a day: trees and houses on a ride's street map, where the map
-// has forest and towns, and pines on a ski day's snow below the treeline. All clear of the route,
+// has forest and towns, and pines on a ski day's snow in the map's forests (forestMap.ts). All clear of the route,
 // the lifts and the pistes; the same ones on every load, far ones first. Spreading them is the Rust
 // core's (core/trailrider-core/src/props.rs), run as WebAssembly.
 
 import type { Piste } from '../animation-api';
 import * as core from '../core/wasm/core.js';
+import type { ForestMap } from './forestMap.ts';
 import type { HeightGrid } from './heights.ts';
 import type { Pine, Vec3 } from './stage.ts';
 
@@ -42,7 +43,7 @@ export function scatterProps(grid: HeightGrid, points: Float32Array, land: PropL
   return props(core.scatterProps(grid.heights, points, land.props, JSON.stringify(settings)));
 }
 
-/** Forests on the snow: clumps of pines below the treeline (as look.json's `pines` says), clear of your runs and lifts and the pistes, far ones first. */
+/** Forests on the snow: pines (as look.json's `pines` says) where the `forest` map has them, or made up without one, clear of your runs and lifts and the pistes, far ones first. */
 export function scatterPines(
   grid: HeightGrid,
   points: Float32Array,
@@ -51,7 +52,8 @@ export function scatterPines(
   pxM: number,
   viewYaw: number,
   pistes?: PisteSpec,
+  forest?: ForestMap,
 ) {
   const settings = { grid: gridOf(grid), groundScale, pxM, viewYaw, pistes: pistes ?? null };
-  return props(core.scatterPines(grid.heights, points, Float64Array.from(paths.flat()), JSON.stringify(settings)));
+  return props(core.scatterPines(grid.heights, points, Float64Array.from(paths.flat()), JSON.stringify(settings), forest));
 }

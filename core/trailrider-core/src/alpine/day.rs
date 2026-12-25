@@ -5,7 +5,8 @@
 use super::forest::{Forest, Kept, Painted};
 use super::pack::{AlpineLand, Cover, Square};
 use super::{Quality, Tier};
-use crate::woods::forest_over;
+use crate::forest_map::ForestMap;
+use crate::woods::Woods;
 use std::sync::Arc;
 
 /// A middling tree's height, metres (forest.rs), and how many of the scene's units (look::cartoon_unit) it is to be.
@@ -33,8 +34,8 @@ pub fn tree_scale(px_m: f64) -> f64 {
     (px_m * TREE_UNITS / TREE_M).clamp(1.0, MOST_SCALE)
 }
 
-/// The land of `n` by `n` heights over a square `half_m` each way, drawn at `quality`.
-pub fn land(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, quality: Quality) -> AlpineLand {
+/// The land of `n` by `n` heights over a square `half_m` each way, drawn at `quality`, its forest where the `map` has it.
+pub fn land(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, quality: Quality, map: Option<&ForestMap>) -> AlpineLand {
     let step = 2.0 * half_m / (n as f64 - 1.0);
     let scale = tree_scale(px_m);
     let tier = quality.tier();
@@ -49,10 +50,10 @@ pub fn land(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, quality: Qualit
         tree_step_m: tier.tree_step_m * scale * CLOSER,
         ..tier
     };
-    let forest = forest_over(&heights, n, step);
+    let (points, forest) = Woods::new(map, &heights, half_m).cover(&heights, n);
     let rgba = forest.into_iter().flat_map(|f| [f, BARE, 0, 0]).collect();
     let near = Arc::new(Square { n, heights });
-    AlpineLand { quality, tier, half_m, fine: Arc::clone(&near), near, cover: Arc::new(Cover { n, rgba }), round: None }
+    AlpineLand { quality, tier, half_m, fine: Arc::clone(&near), near, cover: Arc::new(Cover { n: points, rgba }), round: None }
 }
 
 /// The forest on it: clear of what's `painted` (the pistes, over CLEAR_PX a side; none where there are none), of the runs
@@ -90,7 +91,7 @@ mod tests {
     fn a_days_forest_keeps_off_its_runs_and_lifts() {
         let (n, half_m, px_m) = (321, 3200.0, 7.0);
         let heights: Vec<f32> = (0..n * n).map(|k| 900.0 + (k / n) as f32 * 3.0).collect();
-        let mut land = land(heights, n, half_m, px_m, Quality::Medium);
+        let mut land = land(heights, n, half_m, px_m, Quality::Medium, None);
         assert_eq!((land.near.n, land.cover.n, land.tier.grid), (n, n, 20));
         // A run down the middle, and a jump to a lift's lone point.
         let points: Vec<f32> = (0..200).flat_map(|i| [0.0, 0.0, i as f32 * 20.0 - 2000.0, 0.0]).collect();

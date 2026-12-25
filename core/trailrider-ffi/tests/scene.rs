@@ -112,6 +112,47 @@ fn a_realistic_ski_day_is_the_alpine_map_with_its_own_forest() {
     assert_eq!(tile.rgba.len(), (tile.side * tile.side * 4) as usize);
 }
 
+/// A tile all of wood: OpenMapTiles' `landcover` layer with one square of class `wood`.
+fn wood_tile() -> Vec<u8> {
+    let field = |key: u8, bytes: &[u8]| [&[key, bytes.len() as u8], bytes].concat();
+    // From 0, 0: 4096 east, south, west (zigzag varints, 8192 and 8191), and closed.
+    let square = [&[9, 0, 0, 26][..], &[0x80, 0x40, 0], &[0, 0x80, 0x40], &[0xff, 0x3f, 0], &[15]].concat();
+    let feature = [&field(0x12, &[0, 0])[..], &[0x18, 3], &field(0x22, &square)].concat();
+    let name = field(0x0a, b"landcover");
+    let layer = [name, field(0x12, &feature), field(0x1a, b"class"), field(0x22, &field(0x0a, b"wood")), vec![0x28, 0x80, 0x20]].concat();
+    field(0x1a, &layer)
+}
+
+#[test]
+fn a_ski_days_forest_is_the_maps_once_all_its_tiles_are_in() {
+    let gpx = std::fs::read("../../shared/samples/hintertux.gpx").expect("a sample");
+    let new = |activity: &str| DayLoader::new(gpx.clone(), "day.gpx".into(), activity.into(), "Europe/Vienna".into()).expect("reads");
+    assert!(new("bike").forest_tilejson_url().is_none(), "a ride's forest is on its street map");
+    let loader = new("ski");
+    assert_eq!(loader.forest_tilejson_url().as_deref(), Some("https://tiles.openfreemap.org/planet"));
+    assert!(loader.forest_tiles("{}".into()).expect("has runs").is_empty());
+    // Asked for before the land is.
+    let tiles = loader.forest_tiles(r#"{"tiles":["https://t.test/{z}/{x}/{y}.pbf"]}"#.into()).expect("has runs");
+    assert!((1..=16).contains(&tiles.len()), "{}", tiles.len());
+    for tile in loader.height_tiles().expect("has runs") {
+        loader.provide_height(tile.zoom, tile.x, tile.y, flat_tile());
+    }
+    let forest = || {
+        let cover = loader.scene(World::Realistic).expect("builds").alpine().expect("the alpine map").cover();
+        let wood = cover.rgba.as_chunks::<4>().0.iter().filter(|p| p[0] == 255).count();
+        wood as f64 / f64::from(cover.n * cover.n)
+    };
+    let made_up = forest();
+    for tile in &tiles[1..] {
+        assert!(loader.provide_forest(tile.zoom, tile.x, tile.y, wood_tile()));
+    }
+    assert_eq!(forest(), made_up, "made up while a tile is missing");
+    assert!(!loader.provide_forest(tiles[0].zoom, tiles[0].x, tiles[0].y, vec![0x1a, 0xff]), "a broken one");
+    assert!(loader.provide_forest(tiles[0].zoom, tiles[0].x, tiles[0].y, wood_tile()));
+    // All of it but where the day goes.
+    assert!(forest() > made_up && forest() > 0.5, "{} {made_up}", forest());
+}
+
 #[test]
 fn other_worlds_ski_days_have_pines_and_their_land_shaded() {
     for world in [World::Cartoon, World::Fantasy] {

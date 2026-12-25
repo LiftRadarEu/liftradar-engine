@@ -17,6 +17,7 @@ import type {
 import { dayLand, guessQuality } from './alpineLand.ts';
 import { createRig, fitDistance, type View } from './camera.ts';
 import { autoResize, type Day, type DayMeta, rgb } from './common.ts';
+import { loadForestMap } from './forestMap.ts';
 import { raiseFlatLand, terrainSize } from './heights.ts';
 import { buildLifts } from './lifts.ts';
 import { LOOK } from './look.ts';
@@ -253,9 +254,12 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
   // Sized from the pixels of the wide view, so figures look the same on any route.
   const pxM = cartoonUnit(halfM, figureScale); // a cartoon size unit, in metres
   const { n: gridN, zoom: heightZoom } = terrainSize(plan);
+  // A ski day's forest, while the land loads; a ride's is on its street map.
+  const forestMap = ride ? undefined : loadForestMap(meta, cx, cy, halfM / groundScale);
   const grid = await loadHeightGrid(meta, cx, cy, halfM / groundScale, gridN, heightZoom).catch((err) => {
     throw new PlayerError('tiles', err.message);
   });
+  const forest = await forestMap;
   if (control.destroyed()) return;
 
   if (ride === 'road' || ride === 'run') raiseFlatLand(grid.heights, LOOK.rides.hillScale);
@@ -281,7 +285,9 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
   const jackets = ride === 'road' || ride === 'mountain' ? [rgb(LOOK.rides[ride].jacket)] : undefined;
   // The realistic map's land and forest are the alpine map's (docs/alpine-plan.md), its trees drawn with the land.
   const alpine =
-    map === 'realistic' ? dayLand(grid, halfM, pxM, options.quality ?? guessQuality(), points, lifts.paths, pisteMap?.image) : undefined;
+    map === 'realistic'
+      ? dayLand(grid, halfM, pxM, options.quality ?? guessQuality(), points, lifts.paths, pisteMap?.image, forest)
+      : undefined;
   if (alpine) control.onCleanup(() => alpine.core.free());
   const pines: Pine[] = alpine
     ? []
@@ -297,6 +303,7 @@ async function start(canvas: HTMLCanvasElement, day: Day, options: PlayerOptions
           meta.pistes?.length
             ? { pistes: meta.pistes, centre: plan.centre, groundScale, pixelM: (2 * halfM) / LOOK.pistes.mapPx }
             : undefined,
+          forest,
         );
   // Solid figures among the trees and houses; on the snow, the lift too. The fantasy map swaps each
   // for its counterpart: the hooded figure or the horse, firs and cottages, the rope lift.

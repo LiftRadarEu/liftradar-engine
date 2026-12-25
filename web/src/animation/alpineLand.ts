@@ -1,7 +1,9 @@
 // A resort's land for the alpine map, from the pack tools/alpine/pack.py makes of it. The core reads the pack, plants
 // its forest and says what a camera sees of it (core/trailrider-core/src/alpine); this fetches the files of the
 // device's quality, so a weaker one downloads less as well as drawing less.
+
 import * as core from '../core/wasm/core.js';
+import type { ForestMap } from './forestMap.ts';
 
 export type AlpineQuality = 'high' | 'medium' | 'low';
 
@@ -112,7 +114,8 @@ export async function loadAlpine(base: string, resort: string, quality: AlpineQu
 }
 
 /**
- * A ski day's land (the core's alpine::day), from its own heights, for its scene's unit `pxM`: its forest grown clear of
+ * A ski day's land (the core's alpine::day), from its own heights, for its scene's unit `pxM`: its forest the map's
+ * (forestMap.ts), or made up without one, grown clear of
  * its runs (`points`), its lifts (`paths`) and its pistes' picture.
  */
 export function dayLand(
@@ -123,8 +126,9 @@ export function dayLand(
   points: Float32Array,
   paths: readonly (readonly number[])[],
   pistes?: ImageData,
+  forest?: ForestMap,
 ): AlpineLand {
-  const land = core.AlpineLand.ofDay(grid.heights, grid.n, halfM, pxM, quality);
+  const land = core.AlpineLand.ofDay(grid.heights, grid.n, halfM, pxM, quality, forest);
   land.growDayForest(points, Float64Array.from(paths.flat()), pxM, pistes?.width ?? 0, pistes && paintedBits(pistes));
   return {
     quality,

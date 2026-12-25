@@ -22,10 +22,12 @@ into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in t
   (`alpineShaders.ts`). In the core: which pieces and plots a frame shows (`alpine/view.rs`), and the trees, planted plot
   by plot as the camera nears (`alpine/forest.rs`).
 - **A ski day** (`alpine/day.rs`): the realistic map's replay is drawn the same way, with no pack: its land is the day's
-  own grid of heights, its forest made up as forests grow (`woods.rs`: stands and clearings, a treeline that wanders, no
-  trees on cliffs or a valley's fields), kept off its runs, lifts and pistes. Its trees are larger than life, as its rider
+  own grid of heights, its forest the map's (`forest_map.rs`: the `wood` of OpenFreeMap's `landcover` layer, at most 16
+  tiles a day; the credit is OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors), kept off its cliffs, runs, lifts
+  and pistes. With no signal, or where nobody mapped the land, `woods.rs` makes one up as forests grow. Its trees are larger than life, as its rider
   is, so there are fewer (some 50 thousand at `medium`), and all in view are planted before the first frame. The cartoon
-  and fantasy maps' pines stand in the same stands.
+  and fantasy maps' pines stand in the same forests. The web fetches the tiles itself (`forestMap.ts`); an app calls
+  `Tiles.forest(loader)` before `scene`.
 - **Huts and restaurants**: OpenFreeMap's `poi` layer, read by the core with the towns (`towns.rs`); `huts.rs` keeps
   those along the pistes, `mapLabels.ts` writes them (`labels.food`, off unless asked for). Up the mountain each gets
   a house. The marks themselves are the page's to draw (`web/src/dev/resort.ts`).

@@ -33,7 +33,7 @@ fn spreads(name: &str, file: &str, activity: Activity) {
             z += 25.0;
         }
         assert_eq!(serde_json::to_value(&tested).unwrap(), json(&dir.join("on-piste.json")), "{name}: on the pistes");
-        scatter_pines(&grid, motion.points(), &lifts.paths(), plan.ground_scale, px_m, motion.view_yaw, Some(&test))
+        scatter_pines(&grid, motion.points(), &lifts.paths(), plan.ground_scale, px_m, motion.view_yaw, Some(&test), None)
     } else {
         let land = fs::read(dir.join("street-map.u8")).unwrap();
         scatter_props(&grid, motion.points(), &land, 512, plan.ground_scale, px_m, motion.view_yaw)

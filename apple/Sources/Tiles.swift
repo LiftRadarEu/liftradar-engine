@@ -43,6 +43,28 @@ enum Tiles {
         }
     }
 
+    /// How long the map's forest is waited for: the day plays without it rather than later.
+    static let forestTimeout: TimeInterval = 8
+
+    /// A ski day's forest from OpenFreeMap's tiles, handed to `loader` before its `scene`: true once all of it is in,
+    /// and its credit (OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors) is to be shown; false on a ride, or
+    /// without a signal, and the forest is made up.
+    static func forest(_ loader: DayLoader) async -> Bool {
+        guard let address = loader.forestTilejsonUrl(),
+              let tilejson = try? await text(address, timeout: forestTimeout),
+              let tiles = try? loader.forestTiles(tilejson: tilejson), !tiles.isEmpty
+        else { return false }
+        return await withTaskGroup(of: Bool.self) { group in
+            for tile in tiles {
+                group.addTask {
+                    guard let (pbf, status) = try? await fetch(tile.url, timeout: forestTimeout), (200..<300).contains(status) else { return false }
+                    return loader.provideForest(zoom: tile.zoom, x: tile.x, y: tile.y, pbf: pbf)
+                }
+            }
+            return await group.reduce(true) { $0 && $1 }
+        }
+    }
+
     /// How long a newer pack, or one at this quality, is waited for when the phone has a copy at another.
     static let packWait: TimeInterval = 4
 

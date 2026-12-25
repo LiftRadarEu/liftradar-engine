@@ -2,6 +2,7 @@
 
 use crate::boundary::{from_json, grid_of, points3};
 use serde::Deserialize;
+use trailrider_core::forest_map::ForestMap;
 use trailrider_core::props::Prop;
 use trailrider_core::ski::Piste;
 use wasm_bindgen::prelude::*;
@@ -64,14 +65,25 @@ impl PisteTest {
     }
 }
 
-/// A ski day's pines: `x, y, z, size, house, shade` each, far ones first. `settings` as JSON (PineSettings).
+/// A ski day's pines: `x, y, z, size, house, shade` each, far ones first. `settings` as JSON (PineSettings); `forest` the
+/// day's (forestMap.ts), without which they're made up.
 #[wasm_bindgen(js_name = scatterPines)]
-pub fn scatter_pines(land: Vec<f32>, points: &[f32], paths: &[f64], settings: &str) -> Result<Vec<f64>, JsError> {
+pub fn scatter_pines(land: Vec<f32>, points: &[f32], paths: &[f64], settings: &str, forest: Option<Vec<u8>>) -> Result<Vec<f64>, JsError> {
     let s: PineSettings = from_json("pine settings", settings)?;
     let grid = grid_of(land, s.grid);
     let paths = points3(paths);
     let test = s.pistes.as_ref().map(piste_test);
-    Ok(props_out(trailrider_core::props::scatter_pines(&grid, points, &paths, s.ground_scale, s.px_m, s.view_yaw, test.as_ref())))
+    let forest = forest.and_then(ForestMap::from_bytes);
+    Ok(props_out(trailrider_core::props::scatter_pines(
+        &grid,
+        points,
+        &paths,
+        s.ground_scale,
+        s.px_m,
+        s.view_yaw,
+        test.as_ref(),
+        forest.as_ref(),
+    )))
 }
 
 /// A ride's trees and houses on its street map (what may stand on each pixel, `landN` a side): `x, y,

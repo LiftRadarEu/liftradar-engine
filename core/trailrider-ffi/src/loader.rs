@@ -8,10 +8,12 @@ use crate::look;
 use crate::scene::{Scene, StreetMap, World};
 use crate::whereabouts::Whereabouts;
 use std::sync::{Arc, Mutex, MutexGuard};
+use trailrider_core::forest_map::ForestMapBuilder;
 use trailrider_core::heights::{HeightGrid, HeightGridBuilder, height_tile_url, size_for};
 use trailrider_core::plan::{DayPlan, plan_day};
 use trailrider_core::ski::{self, ColourMetres, Recognition, SkiData};
 use trailrider_core::street_map::{self, map_tiles, paint_street_map};
+use trailrider_core::towns;
 use trailrider_core::{Activity, Day, TimeZone, parse_gpx, prepare, ride_stats};
 
 /// A ride's street map to put together: a picture `size` pixels a side, north up, filled with
@@ -73,6 +75,8 @@ struct Loading {
     land: Option<(DayPlan, HeightGridBuilder, usize)>,
     /// A ride's street map, repainted, once provided.
     street: Option<StreetMap>,
+    /// A ski day's forest, once its tiles are asked for.
+    forest: Option<ForestMapBuilder>,
     /// Whether the file had timestamps: without them its speeds are made up.
     timed: bool,
     /// How far the descents went on each colour, once the ski day is recognised.
@@ -86,6 +90,21 @@ struct Loading {
 #[derive(uniffi::Object)]
 pub struct DayLoader {
     state: Mutex<Loading>,
+}
+
+impl Loading {
+    /// The day's plan and the grid its elevation tiles fill, planned the first time they're asked for.
+    fn planned(&mut self) -> Result<&(DayPlan, HeightGridBuilder, usize), CoreError> {
+        if self.land.is_none() {
+            let plan = plan_day(&self.day).ok_or(CoreError::NoRuns)?;
+            let size = size_for(plan.half_m, plan.ground_scale);
+            let meta = &self.day.meta;
+            let [cx, cy] = plan.centre;
+            let builder = HeightGridBuilder::new(meta.origin, meta.unit_m, cx, cy, size.half, size.n, size.zoom);
+            self.land = Some((plan, builder, size.n));
+        }
+        Ok(self.land.as_ref().expect("just made"))
+    }
 }
 
 fn zone(name: &str) -> TimeZone {
@@ -117,6 +136,7 @@ impl DayLoader {
                 found: None,
                 land: None,
                 street: None,
+                forest: None,
                 timed,
                 metres: None,
                 places: Whereabouts::default(),
@@ -190,15 +210,7 @@ impl DayLoader {
     /// again: an empty tile asks for the one above it.
     pub fn height_tiles(&self) -> Result<Vec<TileRequest>, CoreError> {
         let mut state = self.state();
-        if state.land.is_none() {
-            let plan = plan_day(&state.day).ok_or(CoreError::NoRuns)?;
-            let size = size_for(plan.half_m, plan.ground_scale);
-            let meta = &state.day.meta;
-            let [cx, cy] = plan.centre;
-            let builder = HeightGridBuilder::new(meta.origin, meta.unit_m, cx, cy, size.half, size.n, size.zoom);
-            state.land = Some((plan, builder, size.n));
-        }
-        let (_, builder, _) = state.land.as_ref().expect("just made");
+        let (_, builder, _) = state.planned()?;
         Ok(builder.wanted().into_iter().map(|[zoom, x, y]| TileRequest { zoom, x, y, url: height_tile_url([zoom, x, y]) }).collect())
     }
 
@@ -207,6 +219,32 @@ impl DayLoader {
         if let Some((_, builder, _)) = self.state().land.as_mut() {
             builder.provide([zoom, x, y], rgba);
         }
+    }
+
+    /// Where the tiles with a ski day's forest are said: OpenFreeMap's TileJSON, to fetch and hand to `forest_tiles`.
+    /// None on a ride, whose street map has its forests. Their credit (OpenFreeMap, © OpenMapTiles, © OpenStreetMap
+    /// contributors) goes with the day.
+    pub fn forest_tilejson_url(&self) -> Option<String> {
+        self.state().day.meta.kind.is_none().then(|| towns::TILEJSON_URL.to_owned())
+    }
+
+    /// The vector tiles with a ski day's forest, from OpenFreeMap's TileJSON as fetched; none when it names no tiles.
+    /// Fetch each (decompressed) and `provide_forest` it, before `scene`. Without all of them the forest is made up.
+    pub fn forest_tiles(&self, tilejson: String) -> Result<Vec<TileRequest>, CoreError> {
+        let Some(template) = towns::tile_template(&tilejson) else { return Ok(Vec::new()) };
+        let mut state = self.state();
+        let (plan, _, _) = state.planned()?;
+        let (centre, half) = (plan.centre, plan.half_m / plan.ground_scale);
+        let meta = &state.day.meta;
+        let builder = ForestMapBuilder::new(meta.origin, meta.unit_m, centre, half);
+        let tiles = builder.wanted();
+        state.forest = Some(builder);
+        Ok(tiles.into_iter().map(|tile @ [zoom, x, y]| TileRequest { zoom, x, y, url: towns::tile_url(&template, tile) }).collect())
+    }
+
+    /// A forest tile's protobuf, decompressed; false when it can't be read.
+    pub fn provide_forest(&self, zoom: u32, x: u32, y: u32, pbf: Vec<u8>) -> bool {
+        self.state().forest.as_mut().is_some_and(|forest| forest.provide([zoom, x, y], &pbf))
     }
 
     /// A ride's street map, once the elevation tiles are asked for: the OpenStreetMap tiles to fetch
@@ -250,6 +288,8 @@ impl DayLoader {
         };
         let grid: HeightGrid = builder.build();
         debug_assert_eq!(grid.n, *n);
-        Ok(Arc::new(Scene::build(&state.day, plan, grid, state.activity, world, state.street.clone()).with_places(state.places.clone())))
+        let forest = state.forest.as_ref().and_then(ForestMapBuilder::build);
+        let scene = Scene::build(&state.day, plan, grid, state.activity, world, state.street.clone(), forest.as_ref());
+        Ok(Arc::new(scene.with_places(state.places.clone())))
     }
 }

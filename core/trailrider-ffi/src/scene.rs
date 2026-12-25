@@ -23,6 +23,7 @@ use trailrider_core::alpine::forest::Painted;
 use trailrider_core::alpine::pack::AlpineLand;
 use trailrider_core::alpine::{Quality, day};
 use trailrider_core::camera::{FOLLOW_PITCH, FOVY, Rig, View, WIDE_PITCH, best_resort_view, fit_distance, view_projection};
+use trailrider_core::forest_map::ForestMap;
 use trailrider_core::heights::{HeightGrid, raise_flat_land};
 use trailrider_core::huts;
 use trailrider_core::lift_scene::{LiftStyle, Lifts, STATION_UNKNOWN, Station};
@@ -652,6 +653,7 @@ impl Scene {
         activity: Activity,
         world: World,
         street: Option<StreetMap>,
+        forest: Option<&ForestMap>,
     ) -> Scene {
         let meta = &day.meta;
         let ride = meta.kind;
@@ -697,7 +699,7 @@ impl Scene {
                 .filter(|p| !p.is_empty())
                 .map(|pistes| PisteTest::new(pistes, plan.centre, plan.ground_scale, (2.0 * plan.half_m) / piste_px));
             let paths = lifts.paths();
-            scatter_pines(&grid, motion.points(), &paths, plan.ground_scale, px_m, motion.view_yaw, test.as_ref())
+            scatter_pines(&grid, motion.points(), &paths, plan.ground_scale, px_m, motion.view_yaw, test.as_ref(), forest)
         };
 
         let mut layers: BTreeMap<(&'static str, bool), Vec<f32>> = BTreeMap::new();
@@ -746,11 +748,11 @@ impl Scene {
 
         // The realistic map's land and forest are the alpine map's.
         let alpine = (realistic && ride.is_none()).then(|| {
-            let mut land = day::land(grid.heights.clone(), n, plan.half_m, px_m, Quality::Medium);
+            let mut land = day::land(grid.heights.clone(), n, plan.half_m, px_m, Quality::Medium, forest);
             let painted = pistes.as_ref().map(|map| painted_with(&map.shapes, piste_px as usize));
             let clearance_m = trailrider_core::look::look().pines.clearance_px * px_m;
-            let forest = day::forest(&mut land, px_m, painted, motion.points(), &lifts.paths(), clearance_m);
-            Arc::new(AlpineMap::of_day(land, forest))
+            let trees = day::forest(&mut land, px_m, painted, motion.points(), &lifts.paths(), clearance_m);
+            Arc::new(AlpineMap::of_day(land, trees))
         });
 
         let figure_name = figure_for(activity, ride, world);
@@ -1235,7 +1237,7 @@ fn painted_with<'a>(shapes: impl IntoIterator<Item = &'a PisteShape>, size: usiz
     for shape in shapes {
         let mut points: Vec<[f64; 2]> = shape.points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
         if shape.area {
-            painted.area(&points);
+            painted.area(std::slice::from_ref(&points));
             points.extend(points.first().copied());
         }
         painted.line(&points, f64::from(shape.edge_width));
@@ -2039,7 +2041,7 @@ impl Scene {
         let hut_houses: Vec<&EateryAt> = eateries.iter().filter(|e| alpine.is_some() && !e.in_village && stands(e.x, e.z)).collect();
         paths.extend(hut_houses.iter().map(|e| [e.x, ground_at([e.x, e.z]), e.z]));
         let pines =
-            if alpine.is_some() { Vec::new() } else { scatter_pines(&grid, &[], &paths, ground_scale, r.tree_m, 0.0, test.as_ref()) };
+            if alpine.is_some() { Vec::new() } else { scatter_pines(&grid, &[], &paths, ground_scale, r.tree_m, 0.0, test.as_ref(), None) };
 
         let mut layers: BTreeMap<(&'static str, bool), Vec<f32>> = BTreeMap::new();
         let mut put = |mesh: &'static str, prop: bool, inst: [f32; 8]| layers.entry((mesh, prop)).or_default().extend(inst);
