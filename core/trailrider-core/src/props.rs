@@ -3,12 +3,13 @@
 //! lifts and the pistes; the same ones on every load, far ones first (web/src/animation/props.ts).
 //! Places are the scene's, as for the lifts.
 
+use crate::forest_map::ForestMap;
 use crate::heights::HeightGrid;
 use crate::look::look;
 use crate::math::Vec3;
 use crate::math::js_round;
 use crate::ski::Piste;
-use crate::woods::{forest_at, span_of};
+use crate::woods::Woods;
 use std::collections::HashMap;
 
 /// How a ski day's pines are spread: how many, up to what height, sizes in pixels (look.json's `pines`).
@@ -269,8 +270,9 @@ pub fn scatter_props(
 const PINE_SPREAD: f64 = 0.9; // pines stand within this part of the land, clear of its edge, which melts into the sky
 const PINE_TRIES: usize = 16; // places tried for each pine wanted
 
-/// Forests on the snow: pines in the stands woods.rs has, below the treeline, clear of your runs and lifts (`paths`,
+/// Forests on the snow: pines where woods.rs has them (the `forest` map's, or made up), clear of your runs and lifts (`paths`,
 /// the lifts' lines) and the pistes, far ones first.
+#[allow(clippy::too_many_arguments)]
 pub fn scatter_pines(
     grid: &HeightGrid,
     points: &[f32],
@@ -279,6 +281,7 @@ pub fn scatter_pines(
     px_m: f64,
     view_yaw: f64,
     on_piste: Option<&PisteTest>,
+    forest: Option<&ForestMap>,
 ) -> Vec<Prop> {
     let look = look().pines;
     let n = grid.n;
@@ -295,7 +298,7 @@ pub fn scatter_pines(
         block_around(&mut blocked, n, (cell_of(p[0]), cell_of(p[2])), margin);
     }
     let h = |r: usize, c: usize| f64::from(grid.heights[r * n + c]);
-    let span = span_of(&grid.heights);
+    let woods = Woods::new(forest, &grid.heights, half);
     let mut random = Random::new();
     let mut pines = Vec::new();
     let mut tries = 0;
@@ -311,7 +314,7 @@ pub fn scatter_pines(
         let across = (h(r, (c + 1).min(n - 1)) - y).abs() / step;
         let down = (h((r + 1).min(n - 1), c) - y).abs() / step;
         let slope = across.hypot(down);
-        if across.max(down) > 1.0 || random.next() >= forest_at(x, z, y, slope, span) {
+        if across.max(down) > 1.0 || random.next() >= woods.at(x, z, y, slope) {
             continue;
         }
         pines.push(Prop { foot: [x, y, z], size: look.size_px * (0.75 + random.next() * 0.6), kind: PropKind::Pine });

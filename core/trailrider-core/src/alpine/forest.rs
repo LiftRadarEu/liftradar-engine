@@ -58,7 +58,7 @@ impl Painted {
         self.bits[i >> 3] |= 1 << (i & 7);
     }
 
-    fn get(&self, x: usize, y: usize) -> bool {
+    pub(crate) fn get(&self, x: usize, y: usize) -> bool {
         let i = y * self.size + x;
         self.bits[i >> 3] >> (i & 7) & 1 == 1
     }
@@ -92,21 +92,26 @@ impl Painted {
         }
     }
 
-    /// An area inside a ring, in pixels.
-    pub fn area(&mut self, ring: &[[f64; 2]]) {
-        let (low, high) = ring.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
-        if ring.len() < 3 {
+    /// An area inside its rings, in pixels: an outer one, and any holes in it.
+    pub fn area(&mut self, rings: &[Vec<[f64; 2]>]) {
+        let (low, high) = rings.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+        if low > high {
             return;
         }
-        let mut crossings = Vec::new();
-        for y in self.span(low, high) {
-            let middle = y as f64 + 0.5;
-            crossings.clear();
+        // Each side at the rows it crosses, so a large forest isn't gone through for every row.
+        let rows = self.span(low, high);
+        let mut crossings: Vec<Vec<f64>> = vec![Vec::new(); rows.len()];
+        for ring in rings {
             for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                if (a[1] > middle) != (b[1] > middle) {
-                    crossings.push(a[0] + (b[0] - a[0]) * (middle - a[1]) / (b[1] - a[1]));
+                for y in self.span(a[1].min(b[1]), a[1].max(b[1])) {
+                    let middle = y as f64 + 0.5;
+                    if (a[1] > middle) != (b[1] > middle) {
+                        crossings[y - rows.start].push(a[0] + (b[0] - a[0]) * (middle - a[1]) / (b[1] - a[1]));
+                    }
                 }
             }
+        }
+        for (y, mut crossings) in rows.zip(crossings) {
             crossings.sort_by(f64::total_cmp);
             for &[from, to] in crossings.as_chunks::<2>().0 {
                 for x in self.span(from, to) {
@@ -338,11 +343,11 @@ mod tests {
         assert!(p.get(3, 4) && !p.get(3, 3), "a round end");
         let mut p = Painted::new(20);
         // An L: nothing in its corner.
-        p.area(&[[2.0, 2.0], [6.0, 2.0], [6.0, 14.0], [18.0, 14.0], [18.0, 18.0], [2.0, 18.0]]);
+        p.area(&[vec![[2.0, 2.0], [6.0, 2.0], [6.0, 14.0], [18.0, 14.0], [18.0, 18.0], [2.0, 18.0]]]);
         assert!(p.get(2, 2) && p.get(17, 17) && !p.get(10, 8) && !p.get(1, 5) && !p.get(6, 5));
         // Off the picture's edges, no panic.
         p.line(&[[-50.0, -50.0], [90.0, 70.0]], 3.0);
-        p.area(&[[-5.0, -5.0], [40.0, -5.0], [40.0, 1.0]]);
+        p.area(&[vec![[-5.0, -5.0], [40.0, -5.0], [40.0, 1.0]]]);
         assert!(Painted::from_bits(20, vec![0; 50]).is_some() && Painted::from_bits(20, vec![0; 49]).is_none());
     }
 

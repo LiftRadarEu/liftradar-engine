@@ -5,6 +5,7 @@ use crate::boundary::to_json;
 use trailrider_core::alpine::forest::{self, Kept, Painted};
 use trailrider_core::alpine::pack::{self, normal_levels};
 use trailrider_core::alpine::{Quality, day, view};
+use trailrider_core::forest_map::ForestMap;
 use trailrider_core::look::look;
 use wasm_bindgen::prelude::*;
 
@@ -120,13 +121,13 @@ pub struct AlpineSeen {
 #[wasm_bindgen]
 impl AlpineLand {
     /// A ski day's own land (alpine::day): `n` by `n` heights over a square `half_m` each way, for its scene's unit
-    /// `px_m`. Its forest is `growDayForest`'s.
+    /// `px_m`, its `forest` the day's (forestMap.ts), or made up without one. `growDayForest` plants it.
     #[wasm_bindgen(js_name = ofDay)]
-    pub fn of_day(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, name: &str) -> Result<AlpineLand, JsError> {
+    pub fn of_day(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, name: &str, forest: Option<Vec<u8>>) -> Result<AlpineLand, JsError> {
         if n < 2 || heights.len() != n * n {
             return Err(JsError::new("n by n heights"));
         }
-        let land = day::land(heights, n, half_m, px_m, quality(name)?);
+        let land = day::land(heights, n, half_m, px_m, quality(name)?, forest.and_then(ForestMap::from_bytes).as_ref());
         Ok(AlpineLand { view: view::LandView::new(&land), land, forest: None })
     }
 

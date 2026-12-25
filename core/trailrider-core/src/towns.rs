@@ -47,17 +47,23 @@ pub fn tile_url(template: &str, [z, x, y]: [u32; 3]) -> String {
 /// The tiles over a square of land: its middle `centre` and half its side `half`, in the local units
 /// of `origin` (web mercator) and `unit_m` (as a resort's land has them). The middle ones first.
 pub fn tiles_over(origin: [f64; 2], unit_m: f64, centre: [f64; 2], half: f64) -> Vec<[u32; 3]> {
-    let n = f64::from(1u32 << ZOOM);
-    let tile = |local: f64, offset: f64| (((offset + local / unit_m) * n).floor().max(0.0) as u32).min((1 << ZOOM) - 1);
+    let mut tiles = tiles_at(ZOOM, origin, unit_m, centre, half);
+    tiles.truncate(MOST_TILES);
+    tiles
+}
+
+/// `tiles_over` at another zoom, all of them.
+pub(crate) fn tiles_at(zoom: u32, origin: [f64; 2], unit_m: f64, centre: [f64; 2], half: f64) -> Vec<[u32; 3]> {
+    let n = f64::from(1u32 << zoom);
+    let tile = |local: f64, offset: f64| (((offset + local / unit_m) * n).floor().max(0.0) as u32).min((1 << zoom) - 1);
     let (x0, x1) = (tile(centre[0] - half, origin[0]), tile(centre[0] + half, origin[0]));
     let (y0, y1) = (tile(centre[1] - half, origin[1]), tile(centre[1] + half, origin[1]));
     let (mx, my) = (f64::from(x0 + x1) / 2.0, f64::from(y0 + y1) / 2.0);
-    let mut tiles: Vec<[u32; 3]> = (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| [ZOOM, x, y])).collect();
+    let mut tiles: Vec<[u32; 3]> = (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| [zoom, x, y])).collect();
     tiles.sort_by(|a, b| {
         let d = |t: &[u32; 3]| (f64::from(t[1]) - mx).hypot(f64::from(t[2]) - my);
         d(a).total_cmp(&d(b))
     });
-    tiles.truncate(MOST_TILES);
     tiles
 }
 
@@ -232,6 +238,113 @@ impl Town {
     }
 }
 
+/// A layer of a tile, as read: its features still as they come.
+struct Layer<'a> {
+    name: &'a str,
+    extent: f64,
+    features: Vec<&'a [u8]>,
+    keys: Vec<&'a str>,
+    /// None for one that isn't a string: none of those is wanted.
+    values: Vec<Option<&'a str>>,
+}
+
+/// A feature: 1 a point, 2 a line, 3 a polygon.
+struct Feature<'a> {
+    kind: u64,
+    geometry: &'a [u8],
+    tags: Vec<u64>,
+}
+
+/// The layers of a tile's protobuf that are `wanted` by name; None when it can't be read.
+fn layers(pbf: &[u8], wanted: impl Fn(&str) -> bool) -> Option<Vec<Layer<'_>>> {
+    let mut layers = Vec::new();
+    for field in Fields(pbf) {
+        let (3, Value::Bytes(bytes)) = field? else { continue };
+        let mut layer = Layer { name: "", extent: 4096.0, features: Vec::new(), keys: Vec::new(), values: Vec::new() };
+        for f in Fields(bytes) {
+            match f? {
+                (1, Value::Bytes(b)) => layer.name = std::str::from_utf8(b).ok()?,
+                (2, Value::Bytes(b)) => layer.features.push(b),
+                (3, Value::Bytes(b)) => layer.keys.push(std::str::from_utf8(b).ok()?),
+                // A value message: a string is its field 1.
+                (4, Value::Bytes(b)) => layer.values.push(Fields(b).find_map(|f| match f {
+                    Some((1, Value::Bytes(s))) => std::str::from_utf8(s).ok(),
+                    _ => None,
+                })),
+                (5, Value::Int(e)) => layer.extent = e as f64,
+                _ => {}
+            }
+        }
+        if wanted(layer.name) {
+            layers.push(layer);
+        }
+    }
+    Some(layers)
+}
+
+impl<'a> Layer<'a> {
+    /// A feature read: None inside when it has no geometry, outside when it can't be read.
+    #[allow(clippy::option_option)]
+    fn feature(&self, bytes: &'a [u8]) -> Option<Option<Feature<'a>>> {
+        let (mut geometry, mut kind, mut tags) = (None, 0, Vec::new());
+        for f in Fields(bytes) {
+            match f? {
+                (2, Value::Bytes(b)) => tags = packed(b)?,
+                (3, Value::Int(t)) => kind = t,
+                (4, Value::Bytes(b)) => geometry = Some(b),
+                _ => {}
+            }
+        }
+        Some(geometry.map(|geometry| Feature { kind, geometry, tags }))
+    }
+
+    fn tag(&self, tags: &[u64], wanted: &str) -> Option<&'a str> {
+        let kv = tags.as_chunks::<2>().0.iter().find(|kv| usize::try_from(kv[0]).ok().and_then(|k| self.keys.get(k)) == Some(&wanted))?;
+        *self.values.get(usize::try_from(kv[1]).ok()?)?
+    }
+
+    /// A point of tile `z, x, y`, in web mercator.
+    fn mercator(&self, [z, x, y]: [u32; 3], &[px, py]: &[i64; 2]) -> [f64; 2] {
+        let n = f64::from(1u32 << z);
+        [(f64::from(x) + px as f64 / self.extent) / n, (f64::from(y) + py as f64 / self.extent) / n]
+    }
+}
+
+/// What a tile has of what covers the land (OpenMapTiles' `landcover` layer).
+pub(crate) struct LandCover {
+    /// Whether it says anything of it: of forests, meadows, rock or ice.
+    pub mapped: bool,
+    /// Its forests: each an outer ring, then the clearings in it.
+    pub woods: Vec<Vec<Outline>>,
+}
+
+/// What covers the land on a tile (its protobuf, decompressed), forests a little into its neighbours too; None when it
+/// can't be read.
+pub(crate) fn land_cover(pbf: &[u8], tile: [u32; 3]) -> Option<LandCover> {
+    let mut cover = LandCover { mapped: false, woods: Vec::new() };
+    for layer in layers(pbf, |name| name == "landcover")? {
+        for feature in &layer.features {
+            let Some(Feature { kind: 3, geometry, tags }) = layer.feature(feature)? else { continue };
+            cover.mapped = true;
+            if layer.tag(&tags, "class") != Some("wood") {
+                continue;
+            }
+            let first = cover.woods.len();
+            for ring in parts(geometry)?.into_iter().filter(|r| r.len() >= 3) {
+                let points: Vec<[f64; 2]> = ring.iter().map(|&[px, py]| [px as f64, py as f64]).collect();
+                let outline = ring.iter().map(|p| layer.mercator(tile, p)).collect();
+                // An outer ring goes round the right way (a positive area, y down); its holes, after it, the other.
+                if area_and_middle(&points).0 > 0.0 {
+                    cover.woods.push(vec![outline]);
+                } else if let Some(wood) = cover.woods[first..].last_mut() {
+                    wood.push(outline);
+                }
+            }
+        }
+    }
+    Some(cover)
+}
+
 /// What a tile (its protobuf, decompressed) has of a town. Of its buildings, each polygon's outer
 /// ring, and only those whose middle is on the tile itself, not in the margin it shares with its
 /// neighbours (so one cut by a tile's edge is had once); its residential areas' outer rings and its
@@ -239,51 +352,12 @@ impl Town {
 /// places on the tile. None when the tile can't be read.
 pub fn decode(pbf: &[u8], [z, x, y]: [u32; 3]) -> Option<Town> {
     let mut town = Town::default();
-    for field in Fields(pbf) {
-        let (3, Value::Bytes(layer)) = field? else { continue };
-        let mut name = "";
-        let mut extent = 4096.0;
-        let mut features = Vec::new();
-        let (mut keys, mut values) = (Vec::new(), Vec::new());
-        for f in Fields(layer) {
-            match f? {
-                (1, Value::Bytes(b)) => name = std::str::from_utf8(b).ok()?,
-                (2, Value::Bytes(b)) => features.push(b),
-                (3, Value::Bytes(b)) => keys.push(std::str::from_utf8(b).ok()?),
-                // A value message: only strings are wanted (its field 1).
-                (4, Value::Bytes(b)) => values.push(Fields(b).find_map(|f| match f {
-                    Some((1, Value::Bytes(s))) => std::str::from_utf8(s).ok(),
-                    _ => None,
-                })),
-                (5, Value::Int(e)) => extent = e as f64,
-                _ => {}
-            }
-        }
-        if !matches!(name, "building" | "transportation" | "landuse" | "place" | "poi") {
-            continue;
-        }
-        let n = f64::from(1u32 << z);
-        let merc = |&[px, py]: &[i64; 2]| [(f64::from(x) + px as f64 / extent) / n, (f64::from(y) + py as f64 / extent) / n];
-        for feature in features {
-            let (mut geometry, mut kind, mut tags) = (None, 0, None);
-            for f in Fields(feature) {
-                match f? {
-                    (2, Value::Bytes(b)) => tags = Some(b),
-                    (3, Value::Int(t)) => kind = t,
-                    (4, Value::Bytes(b)) => geometry = Some(b),
-                    _ => {}
-                }
-            }
-            let Some(geometry) = geometry else { continue };
-            let tags = match tags {
-                Some(b) => packed(b)?,
-                None => Vec::new(),
-            };
-            let tag = |wanted: &str| -> Option<&str> {
-                let kv =
-                    tags.as_chunks::<2>().0.iter().find(|kv| usize::try_from(kv[0]).ok().and_then(|k| keys.get(k)) == Some(&wanted))?;
-                *values.get(usize::try_from(kv[1]).ok()?)?
-            };
+    for layer in layers(pbf, |name| matches!(name, "building" | "transportation" | "landuse" | "place" | "poi"))? {
+        let (name, extent) = (layer.name, layer.extent);
+        let merc = |point: &[i64; 2]| layer.mercator([z, x, y], point);
+        for feature in &layer.features {
+            let Some(Feature { kind, geometry, tags }) = layer.feature(feature)? else { continue };
+            let tag = |wanted: &str| layer.tag(&tags, wanted);
             if name == "landuse" && kind == 3 {
                 if !matches!(tag("class"), Some("residential" | "commercial" | "retail")) {
                     continue;
@@ -813,22 +887,10 @@ impl<'a> Iterator for Fields<'a> {
     }
 }
 
+/// Made-up tiles.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::earth::EARTH_CIRCUMFERENCE_M as MERCATOR_M;
-
-    #[test]
-    fn degrees_undo_ground() {
-        let origin = crate::earth::to_mercator(11.6, 47.1);
-        let square = Square { origin, unit_m: MERCATOR_M, centre: [3000.0, 2000.0], half: 6000.0, ground_scale: 0.68 };
-        let (lon, lat) = (11.6721, 47.0734);
-        let at = square.ground(crate::earth::to_mercator(lon, lat));
-        let [back_lon, back_lat] = square.degrees(at);
-        assert!((back_lon - lon).abs() < 1e-9 && (back_lat - lat).abs() < 1e-9, "{back_lon} {back_lat}");
-    }
-
-    fn varint_bytes(mut v: u64, out: &mut Vec<u8>) {
+pub(crate) mod test_tiles {
+    pub(crate) fn varint_bytes(mut v: u64, out: &mut Vec<u8>) {
         while v >= 0x80 {
             out.push((v as u8) | 0x80);
             v >>= 7;
@@ -836,19 +898,19 @@ mod tests {
         out.push(v as u8);
     }
 
-    fn field(number: u64, bytes: &[u8], out: &mut Vec<u8>) {
+    pub(crate) fn field(number: u64, bytes: &[u8], out: &mut Vec<u8>) {
         varint_bytes((number << 3) | 2, out);
         varint_bytes(bytes.len() as u64, out);
         out.extend_from_slice(bytes);
     }
 
-    fn int(number: u64, v: u64, out: &mut Vec<u8>) {
+    pub(crate) fn int(number: u64, v: u64, out: &mut Vec<u8>) {
         varint_bytes(number << 3, out);
         varint_bytes(v, out);
     }
 
     /// A polygon feature's geometry: each ring a MoveTo, a LineTo for the rest, a ClosePath.
-    fn polygon(rings: &[&[[i64; 2]]]) -> Vec<u8> {
+    pub(crate) fn polygon(rings: &[&[[i64; 2]]]) -> Vec<u8> {
         let zz = |v: i64| ((v << 1) ^ (v >> 63)) as u64;
         let mut ints = Vec::new();
         let (mut x, mut y) = (0, 0);
@@ -871,14 +933,14 @@ mod tests {
         out
     }
 
-    fn tile(layer_name: &str, rings: &[&[[i64; 2]]]) -> Vec<u8> {
+    pub(crate) fn tile(layer_name: &str, rings: &[&[[i64; 2]]]) -> Vec<u8> {
         let mut feature = Vec::new();
         int(3, 3, &mut feature);
         field(4, &polygon(rings), &mut feature);
         layer_tile(layer_name, &[feature], &[], &[])
     }
 
-    fn layer_tile(layer_name: &str, features: &[Vec<u8>], keys: &[&str], values: &[&str]) -> Vec<u8> {
+    pub(crate) fn layer_tile(layer_name: &str, features: &[Vec<u8>], keys: &[&str], values: &[&str]) -> Vec<u8> {
         let mut layer = Vec::new();
         int(15, 2, &mut layer);
         field(1, layer_name.as_bytes(), &mut layer);
@@ -897,6 +959,37 @@ mod tests {
         let mut out = Vec::new();
         field(3, &layer, &mut out);
         out
+    }
+
+    /// A tile whose land is covered by one polygon of a class.
+    pub(crate) fn landcover(class: &str, rings: &[&[[i64; 2]]]) -> Vec<u8> {
+        let mut feature = Vec::new();
+        field(2, &[0, 0], &mut feature);
+        int(3, 3, &mut feature);
+        field(4, &polygon(rings), &mut feature);
+        layer_tile("landcover", &[feature], &["class"], &[class])
+    }
+
+    /// A tile with nothing on it.
+    pub(crate) fn nothing() -> &'static [u8] {
+        &[]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_tiles::*;
+    use super::*;
+    use crate::earth::EARTH_CIRCUMFERENCE_M as MERCATOR_M;
+
+    #[test]
+    fn degrees_undo_ground() {
+        let origin = crate::earth::to_mercator(11.6, 47.1);
+        let square = Square { origin, unit_m: MERCATOR_M, centre: [3000.0, 2000.0], half: 6000.0, ground_scale: 0.68 };
+        let (lon, lat) = (11.6721, 47.0734);
+        let at = square.ground(crate::earth::to_mercator(lon, lat));
+        let [back_lon, back_lat] = square.degrees(at);
+        assert!((back_lon - lon).abs() < 1e-9 && (back_lat - lat).abs() < 1e-9, "{back_lon} {back_lat}");
     }
 
     /// A line feature with its tags (pairs of key and value indexes).
