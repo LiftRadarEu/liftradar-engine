@@ -8,6 +8,7 @@ is `web/dev/frame.html` with its query, a frame of the 30 s video at time `t`.
 |---|---|
 | `ski-wide`, `bike-wide` | `t=0`: the wide view the video opens on, the whole day |
 | `ski-follow`, `bike-follow` | `t=4`, camera "closest": the planned shot, close on the rider |
+| `ski-forest` | `t=0`, Kasprowy on the realistic map: a ski day's forest, where the map has it (the other ski frames are on a glacier) |
 | `ski-fantasy`, `bike-fantasy` | `t=4`, camera "mid", on the fantasy map |
 
 ```sh
