@@ -4,7 +4,7 @@ on:
   push:
     branches: [claude/kind-edison-e3gy5i]
 permissions:
-  contents: read
+  contents: write
 jobs:
   golden:
     runs-on: macos-15
@@ -27,12 +27,13 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
       - run: npm run wasm
-      - name: Against the old frames
-        run: npm run golden || true
       - run: npm run golden -- --update
       - name: Again, the same pixels
         run: npm run golden
-      - uses: actions/upload-artifact@v4
-        with:
-          name: golden
-          path: shared/golden/*.png
+      - name: Keep them on this branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ../shared/golden/*.png
+          git commit -m "Golden frames drawn on an Apple Silicon runner"
+          git push origin HEAD:claude/kind-edison-e3gy5i
