@@ -1,7 +1,7 @@
 // Golden frames (step 3.3 of docs/core-plan.md): frozen frames of the sample days, drawn by
 // dev/frame.html and compared with the pictures in shared/golden/. Every request the page makes
 // outside the dev server is answered from fixtures, so a frame never depends on the network: the
-// ski tiles from shared/fixtures/inputs/ski/, everything else (OSM, heights, resorts) from
+// ski tiles from shared/fixtures/inputs/ski/, everything else (OSM, heights, forests, resorts) from
 // shared/fixtures/inputs/net/<host>/<path>.
 //   npm run golden                   compare every frame in shared/golden/frames.json
 //   npm run golden -- --update       write the pictures again, after a deliberate change
@@ -44,7 +44,9 @@ function fixtureOf(url) {
   if (['liftradar.eu', 'tiles.liftradar.eu'].includes(u.host) && u.pathname.startsWith('/ski/v1/')) {
     return resolve(shared, 'fixtures/inputs/ski', u.pathname.slice('/ski/v1/'.length));
   }
-  return resolve(shared, 'fixtures/inputs/net', u.host + u.pathname);
+  // OpenFreeMap's TileJSON is where its tiles' folder is.
+  const name = u.pathname === '/planet' ? '/planet.json' : u.pathname;
+  return resolve(shared, 'fixtures/inputs/net', u.host + name);
 }
 
 const missing = new Set();

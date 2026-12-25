@@ -26,8 +26,8 @@ npm run golden -- --only ski-wide # one frame
 - **Read from the GPU:** the page hands over the frame's pixels (`Recorder.pixels`), copied out of
   the canvas's texture, rather than a screenshot, as a headless Chrome with no GPU surface draws a
   WebGPU canvas but can't show it.
-- **No network:** every tile comes from `shared/fixtures/` (ski tiles in `inputs/ski/`, map and
-  height tiles in `inputs/net/`). A frame that needs a tile the fixtures don't have fails and lists
+- **No network:** every tile comes from `shared/fixtures/` (ski tiles in `inputs/ski/`, map,
+  height and forest tiles in `inputs/net/`). A frame that needs a tile the fixtures don't have fails and lists
   it, and `npm run golden -- --record` fetches it once.
 - **Passing:** at most `maxDiffer` of the pixels may differ by more than `tolerance` (of 255) in a
   channel. A failed frame's picture and a map of where it differs (red) go to `web/shots/golden/`,
