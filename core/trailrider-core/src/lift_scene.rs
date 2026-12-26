@@ -46,6 +46,8 @@ const HUNG_TALLEST: f64 = 4.0; // where it wouldn't, the pylons either side are 
 const HUNG_EXTRA: usize = 256; // ...at most this many times
 const PASSING_HALF: f64 = 0.07; // a funicular's passing loop: this part of its line each side of the middle,
 const PASSING_EASE: f64 = 0.05; // ...and this part either end of it, where its tracks part and meet again
+const WAY_M: f64 = 60.0; // which way a lift that bends goes at its end is over this much of it
+const END_BEND_M: f64 = 30.0; // a cable bends no closer to its station than this
 const TURN_M: f64 = 10.0; // where a lift's line bends, its cables and chairs turn over this far either side
 const DASHES_M: f64 = 4.0; // a tunnel's dashes, this many times cable_height long (and the gaps between them)
 const DASH_LIFT: f64 = 2.0; // ...this many cartoon units over the ground
@@ -418,13 +420,29 @@ struct Line {
 }
 
 impl Line {
-    /// Which way it goes (a unit) at its bottom, and at its top: the same for a straight one.
-    fn ways(&self) -> [Point; 2] {
-        match &self.path[..] {
-            [a, b, .., c, d] => [unit(sub(*b, *a)), unit(sub(*d, *c))],
-            [a, b, c] => [unit(sub(*b, *a)), unit(sub(*c, *b))],
-            _ => [self.axis, self.axis],
-        }
+    /// Which way it goes (a unit) at its bottom, and at its top, over WAY_M of it: the map can end it with a
+    /// few metres any way, into the station. The same for a straight one.
+    fn ways(&self, ground_scale: f64) -> [Point; 2] {
+        let Some(path) = Path::of(&self.path) else { return [self.axis, self.axis] };
+        let over = (WAY_M / ground_scale / path.length).min(1.0);
+        let [bottom, top] = [self.path[0], self.path[self.path.len() - 1]];
+        [unit(sub(path.point(over).0, bottom)), unit(sub(top, path.point(1.0 - over).0))]
+    }
+
+    /// Its line between its stations where they stand: a middle one moves its end a little, and so does a twin.
+    /// A cable's bends closer to one than END_BEND_M, or that the end was moved past, are left out, so it
+    /// neither turns into the station nor folds back. Empty for a straight one.
+    fn points(&self, ground_scale: f64) -> Vec<Point> {
+        let Some(path) = Path::of(&self.path) else { return Vec::new() };
+        let last = self.path.len() - 1;
+        let room = |end: Point, was: Point| {
+            if self.kind.on_ground() { 0.0 } else { END_BEND_M / ground_scale + 1.5 * hypot(sub(end, was)) }
+        };
+        let (from, to) = (room(self.bottom, self.path[0]), path.length - room(self.top, self.path[last]));
+        let mut points = vec![self.bottom];
+        points.extend((1..last).filter(|&k| (from..=to).contains(&(path.at[k] * path.length))).map(|k| self.path[k]));
+        points.push(self.top);
+        points
     }
 }
 
@@ -1598,7 +1616,7 @@ fn place_middle_stations(lines: &mut [Line], place: &Place) -> Vec<Station> {
                 && !lines[lower].kind.on_ground()
                 && !lines[l].kind.shuttles()
                 && !lines[lower].kind.shuttles()
-                && dot(lines[l].ways()[0], lines[lower].ways()[1]) > cos_deg(MIDDLE_DEG)
+                && dot(lines[l].ways(ground_scale)[0], lines[lower].ways(ground_scale)[1]) > cos_deg(MIDDLE_DEG)
                 && match (lines[lower].map, lines[l].map) {
                     (Some([_, top]), Some([bottom, _])) => hypot(sub(bottom, top)) * ground_scale < MAP_MIDDLE_M,
                     _ => hypot(sub(lines[l].usual_bottom, lines[lower].usual_top)) * ground_scale < MIDDLE_M,
@@ -1606,7 +1624,7 @@ fn place_middle_stations(lines: &mut [Line], place: &Place) -> Vec<Station> {
         });
         let Some(upper) = upper else { continue };
         let middle = scale(add(lines[lower].usual_top, lines[upper].usual_bottom), 0.5);
-        let way = unit(add(lines[lower].ways()[1], lines[upper].ways()[0]));
+        let way = unit(add(lines[lower].ways(ground_scale)[1], lines[upper].ways(ground_scale)[0]));
         lines[lower].top = sub(middle, scale(way, sizes.middle_gap / 2.0 / ground_scale));
         lines[upper].bottom = add(middle, scale(way, sizes.middle_gap / 2.0 / ground_scale));
         lines[lower].middle_top = true;
@@ -1703,12 +1721,7 @@ fn lift_on(line: &Line, rides: &[Ride], place: &Place) -> (Lift, f64) {
     let (bottom, top) = (line.bottom, line.top);
     let axis = unit(sub(top, bottom));
     let normal = [-axis[1], axis[0]];
-    // A line that bends still runs between the lift's own stations: a middle one moves them a little, as a twin does.
-    let mut points = line.path.clone();
-    if let [first, .., last] = &mut points[..] {
-        (*first, *last) = (bottom, top);
-    }
-    let path = Path::of(&points);
+    let path = Path::of(&line.points(ground_scale));
     let length = path.as_ref().map_or(hypot(sub(top, bottom)), |p| p.length) * ground_scale;
     let yaw = axis[0].atan2(axis[1]);
     let hb = place.ground_at(bottom) + sizes.height(line.kind);
@@ -2078,6 +2091,68 @@ mod tests {
             let f = k as f64 / 400.0;
             let (p, h) = cable_line(&ground, &sizes, &lift, f);
             assert!(h - ground.at(p[0], p[1]) >= reach, "a cabin in the land at {f}");
+        }
+    }
+
+    /// Flat land, 4 km across, with `lines` as gondolas on it.
+    fn rigged(lines: &mut [Line], px_m: f64) -> (Vec<Station>, Vec<Lift>) {
+        let (n, step) = (201, 20.0);
+        let ground = HeightGrid { n, heights: vec![0.0; n * n], x0: 0.0, y0: 0.0, step };
+        let style = LiftStyle { follow_ground: true, pylon_m: Some(150.0), idle_rate: Some(1.0), variants: true };
+        let (sizes, centre) = (LiftSizes::of(px_m, style), [2000.0, 2000.0]);
+        let place = Place { ground: &ground, sizes: &sizes, centre, ground_scale: 1.0, land: Land::of(&ground, centre, 1.0) };
+        let mut stations = place_middle_stations(lines, &place);
+        let rigging = rig_lifts(lines, &mut [], &place, &mut stations);
+        (stations, rigging.lifts)
+    }
+
+    fn gondola(path: &[Point]) -> Line {
+        let (bottom, top) = (path[0], path[path.len() - 1]);
+        Line {
+            group: Vec::new(),
+            kind: LiftKind::Gondola,
+            variant: 0,
+            axis: unit(sub(top, bottom)),
+            bottom,
+            top,
+            middle_bottom: false,
+            middle_top: false,
+            usual_bottom: bottom,
+            usual_top: top,
+            map: Some([bottom, top]),
+            facts: None,
+            path: if path.len() > 2 { path.to_vec() } else { Vec::new() },
+            under: Vec::new(),
+            tunnel: false,
+            resort: None,
+            open: None,
+            preparation: false,
+        }
+    }
+
+    #[test]
+    fn a_few_metres_into_a_station_turn_neither_it_nor_the_lift() {
+        // As Wildkogelbahn I ends on the map: 9 m across at the top, where Wildkogelbahn II starts.
+        let hook = [[1000.0, 500.0], [1000.0, 2000.0], [1009.0, 2002.0]];
+        let (stations, lifts) = rigged(&mut [gondola(&hook)], 0.6);
+        assert!(lifts[0].path.is_none());
+        assert!((stations[1].yaw - PI).abs() < 0.02, "{}", stations[1].yaw);
+        let (stations, _) = rigged(&mut [gondola(&hook), gondola(&[[1009.0, 2002.0], [1100.0, 3500.0]])], 0.6);
+        assert_eq!((stations.len(), stations.iter().filter(|s| s.middle).count()), (3, 1));
+    }
+
+    #[test]
+    fn a_middle_station_never_folds_a_bent_lift_back() {
+        // A bend `d` short of the middle station, which on a day's map moves the lift's end up to 119 m.
+        for (d, px_m) in [(10.0, 0.6), (15.0, 3.0), (58.0, 5.0), (72.0, 5.0), (100.0, 7.0), (400.0, 7.0)] {
+            let lower = gondola(&[[1000.0, 200.0], [1000.0, 2000.0 - d], [1000.0 + 0.3 * d, 2000.0]]);
+            let upper = gondola(&[[1000.0 + 0.3 * d, 2000.0], [1000.0 + 0.3 * d + 400.0, 3500.0]]);
+            let (stations, lifts) = rigged(&mut [lower, upper], px_m);
+            assert_eq!(stations.iter().filter(|s| s.middle).count(), 1);
+            for k in 0..=200 {
+                assert!(lifts[0].yaw_at(f64::from(k) / 200.0).cos() > 0.8, "back at {k} of 200, {d} m, {px_m}");
+            }
+            assert_eq!(lifts[0].path.is_some(), d == 400.0);
         }
     }
 

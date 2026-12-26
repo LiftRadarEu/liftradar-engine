@@ -444,7 +444,7 @@ struct ResortFrame {
     /// outer ring on it, with what the map says of them.
     lift_lines: Vec<Vec<[f64; 3]>>,
     /// Each lift's whole line on the land, with its angle stations (ResortLift::whole), for the ways to a lift:
-    /// `lift_lines` follow the lift as drawn, straight between its stations but for a track.
+    /// `lift_lines` follow the lift as drawn.
     lift_tracks: Vec<Vec<[f64; 3]>>,
     piste_lines: Vec<Option<Vec<[f64; 3]>>>,
     piste_rings: Vec<Option<Vec<[f64; 3]>>>,
