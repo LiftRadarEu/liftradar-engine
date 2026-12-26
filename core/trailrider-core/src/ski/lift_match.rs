@@ -410,24 +410,44 @@ fn join_loops(lifts: &mut Vec<(ResortLift, LiftInfo)>, twins: &mut Vec<TwinLift>
     let length = |k: usize| tracks[k].as_ref().map_or(0.0, Polyline::length);
     let track_of = |k: usize| {
         let own = tracks[k].as_ref()?.length();
-        let points = ground(&lifts[k].0);
+        // All along it, not only where it bends.
+        let line = ground(&lifts[k].0);
+        let points: Vec<Point2> = line
+            .windows(2)
+            .flat_map(|w| {
+                let steps = ((w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / LOOP_M).ceil().max(1.0) as usize;
+                (0..=steps).map(move |i| [0, 1].map(|x| w[0][x] + (w[1][x] - w[0][x]) * i as f64 / steps as f64))
+            })
+            .collect();
         let along = (0..lifts.len()).filter(|&j| {
             lifts[j].0.facts.lift_type == lifts[k].0.facts.lift_type
                 && tracks[j].as_ref().is_some_and(|t| t.length() > 2.0 * own && points.iter().all(|&p| t.nearest(p).d <= LOOP_M))
         });
-        // The longest, which is no other's loop.
         along.max_by(|&a, &b| length(a).total_cmp(&length(b)))
     };
-    let loops: Vec<(usize, usize)> = (0..lifts.len()).filter_map(|k| track_of(k).map(|j| (k, j))).collect();
+    let tracks_of: Vec<Option<usize>> = (0..lifts.len()).map(track_of).collect();
+    // A loop beside a loop goes with that one's track: each is over twice as long, so this ends.
+    let last = |mut j: usize| {
+        while let Some(next) = tracks_of[j] {
+            j = next;
+        }
+        j
+    };
+    let loops: Vec<(usize, usize)> = (0..lifts.len()).filter_map(|k| tracks_of[k].map(|j| (k, last(j)))).collect();
     for &(k, j) in &loops {
         let (items, resorts) = (lifts[k].0.items.clone(), lifts[k].0.resorts.clone());
         items.iter().for_each(|item| push_new(&mut lifts[j].0.items, Some(item)));
         resorts.iter().for_each(|resort| push_new(&mut lifts[j].0.resorts, Some(resort)));
     }
+    // Asked for by its own line, a loop is the track it's drawn as.
+    for &(k, j) in &loops {
+        twins.iter_mut().filter(|twin| twin.drawn_as == k).for_each(|twin| twin.drawn_as = j);
+        let (line, facts, info) = (lifts[k].0.whole.clone(), lifts[j].0.facts.clone(), lifts[j].1.clone());
+        twins.push(TwinLift { drawn_as: j, line, facts, info });
+    }
     // From the last, so those before keep their places.
     for &(k, _) in loops.iter().rev() {
         lifts.remove(k);
-        twins.retain(|twin| twin.drawn_as != k);
         twins.iter_mut().filter(|twin| twin.drawn_as > k).for_each(|twin| twin.drawn_as -= 1);
     }
 }
@@ -488,8 +508,8 @@ mod tests {
     }
 
     /// Axamer Lizum's Olympiabahn: its lower station's hall (the map's tunnel), its passing loop and its track.
-    fn olympiabahn(tunnel: [bool; 2]) -> Vec<ResortLift> {
-        let json = format!(
+    fn olympiabahn_json(tunnel: [bool; 2]) -> String {
+        format!(
             r#"{{"v":1,"areas":[],"lifts":[
             {{"type":"funicular","osm":"way/1","lr":"at/a","areas":[],"tunnel":{},"c":[[11.30286,47.19386],[11.30249,47.1937]]}},
             {{"type":"funicular","osm":"way/2","lr":"at/a","areas":[],"c":[[11.29225,47.18812],[11.29346,47.18846]]}},
@@ -497,8 +517,11 @@ mod tests {
               [11.30019,47.19266],[11.2995,47.1922],[11.29659,47.18986],[11.29535,47.1891],[11.29346,47.18846],
               [11.28927,47.1873],[11.28874,47.18708],[11.28223,47.18318]]}}]}}"#,
             tunnel[0], tunnel[1]
-        );
-        lifts(&json, "at/a", [11.2925, 47.1885])
+        )
+    }
+
+    fn olympiabahn(tunnel: [bool; 2]) -> Vec<ResortLift> {
+        lifts(&olympiabahn_json(tunnel), "at/a", [11.2925, 47.1885])
     }
 
     #[test]
@@ -512,6 +535,11 @@ mod tests {
             open[0].under
         );
         assert_eq!((open[0].path.len(), &open[0].items[..]), (10, &["at/a/L".to_owned()][..]));
+        // Asked for by its loop's line, it's found.
+        let data = SkiData::merge("", &[Some(&olympiabahn_json([true, false]))]).unwrap();
+        let frame = Frame::at(crate::earth::to_mercator(11.2925, 47.1885), 40_075_016.68, 47.1885);
+        let (_, twins) = lifts_and_info_of_resort(&data, "at/a", &frame);
+        assert_eq!((twins.len(), twins[0].drawn_as, twins[0].line.len()), (1, 0, 2));
         // The other way round, all but the first of it is underground; and all of it.
         let most = olympiabahn([false, true]);
         assert!(!most[0].facts.tunnel);
@@ -541,5 +569,24 @@ mod tests {
             {"type":"funicular","osm":"way/4","lr":"at/a","areas":[],"c":[[11.3,47.196],[11.3,47.2]]}]}"#;
         let found = lifts(json, "at/a", [11.3, 47.195]);
         assert_eq!((found.len(), found[0].path.len()), (1, 4));
+    }
+
+    #[test]
+    fn a_loop_beside_a_loop_goes_with_the_track() {
+        // 2 km of track, a loop 20 m beside it, and a shorter one 20 m beside that, in every order.
+        let line = |id: u32, lon: f64, from: f64, to: f64| {
+            format!(
+                r#"{{"type":"funicular","osm":"way/{id}","item":"at/a/{id}","lr":"at/a","areas":[],"c":[[{lon},{from}],[{lon},{to}]]}}"#
+            )
+        };
+        let ways = [line(1, 11.3, 47.18, 47.198), line(2, 11.30026, 47.187, 47.1906), line(3, 11.30052, 47.188, 47.1889)];
+        let frame = Frame::at(crate::earth::to_mercator(11.3, 47.189), 40_075_016.68, 47.189);
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let json = format!(r#"{{"v":1,"areas":[],"lifts":[{}]}}"#, order.map(|k| ways[k].clone()).join(","));
+            let data = SkiData::merge("", &[Some(&json)]).unwrap();
+            let (lifts, twins) = lifts_and_info_of_resort(&data, "at/a", &frame);
+            assert_eq!((lifts.len(), lifts[0].0.id.as_str(), lifts[0].0.items.len()), (1, "way/1", 3), "{order:?}");
+            assert_eq!(twins.iter().map(|t| t.drawn_as).collect::<Vec<_>>(), [0, 0], "{order:?}");
+        }
     }
 }

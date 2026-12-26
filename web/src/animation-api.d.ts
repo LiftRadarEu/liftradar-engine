@@ -78,8 +78,10 @@ export interface ResortLift extends LiftFacts {
   id: string;
   /** Bottom station first, in the samples' units. */
   line: [[number, number], [number, number]];
-  /** A funicular's or railway's whole line, bottom first, where it bends. */
+  /** Its whole line, bottom first, where it bends: a track, or a cable's angle stations. */
   path?: [number, number][];
+  /** Where only some of its track is underground: from and to along it, 0 to 1. */
+  under?: [number, number][];
 }
 
 /** A ride on a lift found on the map: its samples, the lift's kind, and the lift itself. */
@@ -95,7 +97,7 @@ export interface RecognisedLift extends LiftFacts {
    * `origin`). The lift runs along it, between where its rides begin and end.
    */
   line: [[number, number], [number, number]];
-  /** A funicular's or railway's whole line, bottom first, where it bends. */
+  /** Its whole line, bottom first, where it bends: a track, or a cable's angle stations. */
   path?: [number, number][];
 }
 
