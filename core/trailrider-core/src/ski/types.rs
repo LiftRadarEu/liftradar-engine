@@ -320,7 +320,7 @@ pub struct RecognisedLift {
     pub kind: LiftKind,
     pub id: String,
     pub line: [Point2; 2],
-    /// The whole line, bottom first, where it bends: a funicular's or railway's track (none for the others).
+    /// The whole line, bottom first, where it bends: a track, or a cable's angle stations (none for a straight one).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<Point2>,
     #[serde(flatten)]
@@ -334,7 +334,7 @@ pub struct ResortLift {
     pub kind: LiftKind,
     pub id: String,
     pub line: [Point2; 2],
-    /// The whole line, bottom first, where it bends: a funicular's or railway's track (none for the others).
+    /// The whole line, bottom first, where it bends: a track, or a cable's angle stations (none for a straight one).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<Point2>,
     #[serde(flatten)]
@@ -347,8 +347,11 @@ pub struct ResortLift {
     /// `lr`), for whether its resort is closed (ResortView::set_status). Only the core's: `open` says it.
     #[serde(skip)]
     pub resorts: Vec<String>,
-    /// Its whole line on the map, bottom first, bent at its angle stations whatever its kind (`path` is only a
-    /// track's, as the lift is drawn): where it really runs, for the ways to a lift. Only the core's.
+    /// Where its track goes underground, from and to along its line (0 to 1), when only some of it does; all
+    /// of it is `facts.tunnel`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub under: Vec<[f64; 2]>,
+    /// Its whole line on the map, bottom first, straight or bent: for the ways to a lift. Only the core's.
     #[serde(skip)]
     pub whole: Vec<Point2>,
     /// Running (true: any of its items runs) or not (false: all of them are known not to, or every resort it

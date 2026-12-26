@@ -17,6 +17,8 @@ const CLOSE_M: f64 = 20.0; // ...or, this close, at least CLOSE_ALONG_M of it: a
 const CLOSE_ALONG_M: f64 = 150.0; // middle station, or a flatter stretch split it in two) is still on that lift
 const EXTEND_M: f64 = 25.0; // samples next to a ride this close to its lift's line, still going up it, are on it too
 const TWIN_M: f64 = 30.0; // lifts of a kind whose stations are both this close are one lift in the animation
+const LOOP_M: f64 = 25.0; // a funicular's piece all this close to a longer one of its resort is its passing loop
+const HALL_M: f64 = 50.0; // a tunnel shorter than this at a track's end is its station's hall, drawn in the open
 const PIECE_M: f64 = 15.0; // a funicular's pieces on the map, one ending this close to where the next starts, are one track
 /// Lifts no longer running, left off it too.
 const GONE: [&str; 2] = ["disused", "abandoned"];
@@ -47,40 +49,70 @@ fn line_of(frame: &Frame, lift: &SkiLift) -> Vec<Point2> {
     lift.c.iter().map(|c| frame.ground_at(c[0], c[1])).collect()
 }
 
-/// The whole line of a lift that runs on a track, where it bends, in the samples' units: none for
-/// the others (their line is straight from station to station), nor for a straight one.
-fn path_of(frame: &Frame, lift: &SkiLift) -> Vec<Point2> {
-    track_of(frame, &lift.c, lift)
-}
-
-/// The line `c` of a lift that runs on a track (path_of).
-fn track_of(frame: &Frame, c: &[Vec<f64>], lift: &SkiLift) -> Vec<Point2> {
-    if lift_kind(lift.kind.as_deref()) != LiftKind::Funicular || c.len() < 3 {
+/// The whole line `c` of a lift where it bends (a track, or a cable at its angle stations; the tiles leave
+/// out points a few metres off a straight line), in the samples' units: none for a straight one.
+fn path_of(frame: &Frame, c: &[Vec<f64>]) -> Vec<Point2> {
+    if c.len() < 3 {
         return Vec::new();
     }
     c.iter().map(|c| frame.local(c[0], c[1])).collect()
 }
 
+/// A funicular's line, whole: its points, whether each piece between two of them is in a tunnel, and the
+/// lifts of the map joined to it.
+struct Track {
+    c: Vec<Vec<f64>>,
+    under: Vec<bool>,
+    pieces: Vec<usize>,
+}
+
+impl Track {
+    /// Whether all of it is underground.
+    fn buried(&self) -> bool {
+        self.under.iter().all(|&u| u)
+    }
+
+    /// Where it is underground, from and to along it (0 to 1), when only some of it is: not a station's hall (HALL_M).
+    fn stretches(&self, frame: &Frame) -> Vec<[f64; 2]> {
+        if self.buried() {
+            return Vec::new();
+        }
+        let mut at = 0.0;
+        let mut found: Vec<[f64; 2]> = Vec::new();
+        for (w, &under) in self.c.windows(2).zip(&self.under) {
+            let (a, b) = (frame.ground_at(w[0][0], w[0][1]), frame.ground_at(w[1][0], w[1][1]));
+            let to = at + (b[0] - a[0]).hypot(b[1] - a[1]);
+            match found.last_mut().filter(|last| last[1] == at) {
+                Some(last) if under => last[1] = to,
+                _ if under => found.push([at, to]),
+                _ => {}
+            }
+            at = to;
+        }
+        found.retain(|&[from, to]| to - from >= HALL_M || (from > 0.0 && to < at));
+        found.into_iter().map(|[from, to]| [from / at, to / at]).collect()
+    }
+}
+
 /// A funicular's whole line, where the map has it in pieces (of its type and resort, each starting
 /// where the last ended, none `taken`): lift `k`'s with the pieces joined to it, and which they are.
-fn whole_track(
-    data: &SkiData,
-    frame: &Frame,
-    k: usize,
-    of_resort: &dyn Fn(&SkiLift) -> bool,
-    taken: &[usize],
-) -> (Vec<Vec<f64>>, Vec<usize>) {
+fn whole_track(data: &SkiData, frame: &Frame, k: usize, of_resort: &dyn Fn(&SkiLift) -> bool, taken: &[usize]) -> Track {
     let lifts = &data.lifts;
     let mut c = lifts[k].c.clone();
+    let buried = |k: usize| vec![lifts[k].tunnel.unwrap_or(false); lifts[k].c.len() - 1];
+    let mut under = buried(k);
     let mut pieces = Vec::new();
     if lift_kind(lifts[k].kind.as_deref()) != LiftKind::Funicular {
-        return (c, pieces);
+        return Track { c, under, pieces };
     }
     let near = |a: &[f64], b: &[f64]| {
         let (p, q) = (frame.ground_at(a[0], a[1]), frame.ground_at(b[0], b[1]));
         (p[0] - q[0]).hypot(p[1] - q[1]) <= PIECE_M
     };
     loop {
+        // Not back to where it has been: the other side of a passing loop, drawn the other way (a piece short
+        // enough ends near where it starts anyway).
+        let back = |j: usize, end: usize| length_of(&lifts[j].c, frame) > 2.0 * PIECE_M && c.iter().any(|q| near(&lifts[j].c[end], q));
         let next = (0..lifts.len()).find(|&j| {
             let l = &lifts[j];
             j != k
@@ -89,18 +121,20 @@ fn whole_track(
                 && l.c.len() >= 2
                 && l.kind == lifts[k].kind
                 && of_resort(l)
-                && (near(&l.c[0], &c[c.len() - 1]) || near(&l.c[l.c.len() - 1], &c[0]))
+                && ((near(&l.c[0], &c[c.len() - 1]) && !back(j, l.c.len() - 1)) || (near(&l.c[l.c.len() - 1], &c[0]) && !back(j, 0)))
         });
         let Some(j) = next else { break };
         let piece = &lifts[j].c;
-        if near(&piece[0], &c[c.len() - 1]) {
+        if near(&piece[0], &c[c.len() - 1]) && !back(j, piece.len() - 1) {
             c.extend(piece.iter().skip(1).cloned());
+            under.extend(buried(j));
         } else {
             c = piece.iter().cloned().chain(c.into_iter().skip(1)).collect();
+            under = buried(j).into_iter().chain(under).collect();
         }
         pieces.push(j);
     }
-    (c, pieces)
+    Track { c, under, pieces }
 }
 
 fn ground_sample(frame: &Frame, samples: &[f32], i: usize) -> Point2 {
@@ -241,7 +275,7 @@ pub(super) fn recognised_lifts(day: &Day, lifts: &[SkiLift], rides: &[LiftRide])
                 kind: lift_kind(lift.kind.as_deref()),
                 id,
                 line: [mean(0), mean(1)],
-                path: path_of(&frame, lift),
+                path: path_of(&frame, &lift.c),
                 facts: facts_of(lift, &frame),
             }
         })
@@ -315,11 +349,10 @@ fn standing(
     let mut twin_lifts: Vec<TwinLift> = Vec::new();
     // Which of `out` each lift taken here is drawn as: a twin's or a piece's item goes with it.
     let mut drawn_as: Vec<(usize, usize)> = Vec::new();
-    for (k, lift) in lifts.iter().enumerate() {
-        let running = !lift.status.as_deref().is_some_and(|status| GONE.contains(&status));
-        if !running || lift.c.len() < 2 || !of_resort(lift) {
-            continue;
-        }
+    let running = |lift: &SkiLift| !lift.status.as_deref().is_some_and(|status| GONE.contains(&status));
+    let here: Vec<usize> = (0..lifts.len()).filter(|&k| running(&lifts[k]) && lifts[k].c.len() >= 2 && of_resort(&lifts[k])).collect();
+    for k in here {
+        let lift = &lifts[k];
         if let Some(&t) = taken.iter().find(|&&t| t == k || twins(k, t)) {
             if let Some(&(_, o)) = drawn_as.iter().find(|(d, _)| *d == t) {
                 let drawn = &mut out[o].0;
@@ -337,23 +370,25 @@ fn standing(
             continue;
         }
         taken.push(k);
-        let (c, pieces) = whole_track(data, frame, k, &*of_resort, &taken);
+        let track = whole_track(data, frame, k, &*of_resort, &taken);
+        let (c, pieces) = (&track.c, &track.pieces);
         let (mut items, mut resorts): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for p in std::iter::once(k).chain(pieces.iter().copied()) {
             push_new(&mut items, lifts[p].item.as_ref());
             push_new(&mut resorts, lifts[p].lr.as_ref());
         }
         drawn_as.extend(std::iter::once(k).chain(pieces.iter().copied()).map(|p| (p, out.len())));
-        taken.extend(pieces);
+        taken.extend(pieces.iter().copied());
         let id = lift.osm.clone().unwrap_or_else(|| format!("resort-lift-{k}"));
         let line = [frame.local(c[0][0], c[0][1]), frame.local(c[c.len() - 1][0], c[c.len() - 1][1])];
-        let info = info_of(lift, &c);
+        let info = info_of(lift, c);
         let resort_lift = ResortLift {
             kind: lift_kind(lift.kind.as_deref()),
             id,
             line,
-            path: track_of(frame, &c, lift),
-            facts: facts_of(lift, frame),
+            path: path_of(frame, c),
+            facts: LiftFacts { tunnel: track.buried(), ..facts_of(lift, frame) },
+            under: track.stretches(frame),
             items,
             resorts,
             whole: c.iter().map(|p| frame.local(p[0], p[1])).collect(),
@@ -362,7 +397,39 @@ fn standing(
         };
         out.push((resort_lift, info));
     }
+    join_loops(&mut out, &mut twin_lifts, frame);
     (out, twin_lifts)
+}
+
+/// A funicular's passing loop, the map's line of its own beside the track (LOOP_M), goes with the track: found
+/// once the tracks are whole, as a short piece of one (a bridge) is as close to the next.
+fn join_loops(lifts: &mut Vec<(ResortLift, LiftInfo)>, twins: &mut Vec<TwinLift>, frame: &Frame) {
+    let ground = |lift: &ResortLift| lift.whole.iter().map(|p| p.map(|v| v * frame.ground)).collect::<Vec<Point2>>();
+    let tracks: Vec<Option<Polyline>> =
+        lifts.iter().map(|(lift, _)| (lift.kind == LiftKind::Funicular).then(|| Polyline::new(ground(lift)))).collect();
+    let length = |k: usize| tracks[k].as_ref().map_or(0.0, Polyline::length);
+    let track_of = |k: usize| {
+        let own = tracks[k].as_ref()?.length();
+        let points = ground(&lifts[k].0);
+        let along = (0..lifts.len()).filter(|&j| {
+            lifts[j].0.facts.lift_type == lifts[k].0.facts.lift_type
+                && tracks[j].as_ref().is_some_and(|t| t.length() > 2.0 * own && points.iter().all(|&p| t.nearest(p).d <= LOOP_M))
+        });
+        // The longest, which is no other's loop.
+        along.max_by(|&a, &b| length(a).total_cmp(&length(b)))
+    };
+    let loops: Vec<(usize, usize)> = (0..lifts.len()).filter_map(|k| track_of(k).map(|j| (k, j))).collect();
+    for &(k, j) in &loops {
+        let (items, resorts) = (lifts[k].0.items.clone(), lifts[k].0.resorts.clone());
+        items.iter().for_each(|item| push_new(&mut lifts[j].0.items, Some(item)));
+        resorts.iter().for_each(|resort| push_new(&mut lifts[j].0.resorts, Some(resort)));
+    }
+    // From the last, so those before keep their places.
+    for &(k, _) in loops.iter().rev() {
+        lifts.remove(k);
+        twins.retain(|twin| twin.drawn_as != k);
+        twins.iter_mut().filter(|twin| twin.drawn_as > k).for_each(|twin| twin.drawn_as -= 1);
+    }
 }
 
 /// `value` at the end of `list`, unless it's none or already there.
@@ -399,4 +466,80 @@ fn length_of(c: &[Vec<f64>], frame: &Frame) -> f64 {
             (bx - ax).hypot(by - ay).hypot(climb)
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lifts(json: &str, lr: &str, at: Point2) -> Vec<ResortLift> {
+        let data = SkiData::merge("", &[Some(json)]).unwrap();
+        lifts_of_resort(&data, lr, crate::earth::to_mercator(at[0], at[1]), 40_075_016.68, at[1])
+    }
+
+    #[test]
+    fn a_drag_lift_bends_where_the_map_has_it_bend() {
+        // Steinplatte's Kurvenlift.
+        let json = r#"{"v":1,"areas":[],"lifts":[{"type":"t-bar","name":"Kurvenlift","lr":"at/s","areas":[],
+            "c":[[12.56979,47.64887,1072],[12.57626,47.64594,1194],[12.57916,47.64274,1254]]}]}"#;
+        let found = lifts(json, "at/s", [12.5745, 47.6458]);
+        assert_eq!(found[0].path.len(), 3);
+        assert_eq!([found[0].path[0], found[0].path[2]], found[0].line);
+    }
+
+    /// Axamer Lizum's Olympiabahn: its lower station's hall (the map's tunnel), its passing loop and its track.
+    fn olympiabahn(tunnel: [bool; 2]) -> Vec<ResortLift> {
+        let json = format!(
+            r#"{{"v":1,"areas":[],"lifts":[
+            {{"type":"funicular","osm":"way/1","lr":"at/a","areas":[],"tunnel":{},"c":[[11.30286,47.19386],[11.30249,47.1937]]}},
+            {{"type":"funicular","osm":"way/2","lr":"at/a","areas":[],"c":[[11.29225,47.18812],[11.29346,47.18846]]}},
+            {{"type":"funicular","osm":"way/3","lr":"at/a","item":"at/a/L","areas":[],"tunnel":{},"c":[[11.30249,47.1937],
+              [11.30019,47.19266],[11.2995,47.1922],[11.29659,47.18986],[11.29535,47.1891],[11.29346,47.18846],
+              [11.28927,47.1873],[11.28874,47.18708],[11.28223,47.18318]]}}]}}"#,
+            tunnel[0], tunnel[1]
+        );
+        lifts(&json, "at/a", [11.2925, 47.1885])
+    }
+
+    #[test]
+    fn a_funicular_is_one_track_in_the_open_but_where_its_tunnel_is() {
+        let open = olympiabahn([true, false]);
+        assert_eq!(open.len(), 1, "its passing loop is not a lift of its own");
+        assert!(
+            !open[0].facts.tunnel && open[0].under.is_empty(),
+            "a station's hall is no tunnel: {:?} {:?}",
+            open[0].facts,
+            open[0].under
+        );
+        assert_eq!((open[0].path.len(), &open[0].items[..]), (10, &["at/a/L".to_owned()][..]));
+        // The other way round, all but the first of it is underground; and all of it.
+        let most = olympiabahn([false, true]);
+        assert!(!most[0].facts.tunnel);
+        assert!((most[0].under[0][0] - 0.0166).abs() < 0.002 && (most[0].under[0][1] - 1.0).abs() < 1e-9, "{:?}", most[0].under);
+        let all = olympiabahn([true, true]);
+        assert!(all[0].facts.tunnel && all[0].under.is_empty());
+    }
+
+    #[test]
+    fn a_short_piece_of_a_track_is_not_its_passing_loop() {
+        // A track in three, the middle one a 9 m tunnel, as close to the others as a loop would be.
+        let json = r#"{"v":1,"areas":[],"lifts":[
+            {"type":"funicular","osm":"way/1","lr":"at/a","areas":[],"c":[[11.3,47.19],[11.3,47.195]]},
+            {"type":"funicular","osm":"way/2","lr":"at/a","areas":[],"tunnel":true,"c":[[11.3,47.195],[11.3,47.19508]]},
+            {"type":"funicular","osm":"way/3","lr":"at/a","areas":[],"c":[[11.3,47.19508],[11.3,47.2]]}]}"#;
+        let found = lifts(json, "at/a", [11.3, 47.195]);
+        assert_eq!((found.len(), found[0].path.len(), found[0].under.len()), (1, 4, 1));
+    }
+
+    #[test]
+    fn a_passing_loops_other_side_drawn_downwards_does_not_turn_the_track_back() {
+        // As Cairngorm's: up one side of the loop, down the other, and on up.
+        let json = r#"{"v":1,"areas":[],"lifts":[
+            {"type":"funicular","osm":"way/1","lr":"at/a","areas":[],"c":[[11.3,47.19],[11.3,47.195]]},
+            {"type":"funicular","osm":"way/2","lr":"at/a","areas":[],"c":[[11.3,47.196],[11.3001,47.1955],[11.3,47.195]]},
+            {"type":"funicular","osm":"way/3","lr":"at/a","areas":[],"c":[[11.3,47.195],[11.3,47.196]]},
+            {"type":"funicular","osm":"way/4","lr":"at/a","areas":[],"c":[[11.3,47.196],[11.3,47.2]]}]}"#;
+        let found = lifts(json, "at/a", [11.3, 47.195]);
+        assert_eq!((found.len(), found[0].path.len()), (1, 4));
+    }
 }
