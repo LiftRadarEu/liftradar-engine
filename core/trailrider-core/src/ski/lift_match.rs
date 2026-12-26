@@ -423,10 +423,17 @@ fn join_loops(lifts: &mut Vec<(ResortLift, LiftInfo)>, twins: &mut Vec<TwinLift>
             lifts[j].0.facts.lift_type == lifts[k].0.facts.lift_type
                 && tracks[j].as_ref().is_some_and(|t| t.length() > 2.0 * own && points.iter().all(|&p| t.nearest(p).d <= LOOP_M))
         });
-        // The longest, which is no other's loop.
         along.max_by(|&a, &b| length(a).total_cmp(&length(b)))
     };
-    let loops: Vec<(usize, usize)> = (0..lifts.len()).filter_map(|k| track_of(k).map(|j| (k, j))).collect();
+    let tracks_of: Vec<Option<usize>> = (0..lifts.len()).map(track_of).collect();
+    // A loop beside a loop goes with that one's track: each is over twice as long, so this ends.
+    let last = |mut j: usize| {
+        while let Some(next) = tracks_of[j] {
+            j = next;
+        }
+        j
+    };
+    let loops: Vec<(usize, usize)> = (0..lifts.len()).filter_map(|k| tracks_of[k].map(|j| (k, last(j)))).collect();
     for &(k, j) in &loops {
         let (items, resorts) = (lifts[k].0.items.clone(), lifts[k].0.resorts.clone());
         items.iter().for_each(|item| push_new(&mut lifts[j].0.items, Some(item)));
@@ -562,5 +569,24 @@ mod tests {
             {"type":"funicular","osm":"way/4","lr":"at/a","areas":[],"c":[[11.3,47.196],[11.3,47.2]]}]}"#;
         let found = lifts(json, "at/a", [11.3, 47.195]);
         assert_eq!((found.len(), found[0].path.len()), (1, 4));
+    }
+
+    #[test]
+    fn a_loop_beside_a_loop_goes_with_the_track() {
+        // 2 km of track, a loop 20 m beside it, and a shorter one 20 m beside that, in every order.
+        let line = |id: u32, lon: f64, from: f64, to: f64| {
+            format!(
+                r#"{{"type":"funicular","osm":"way/{id}","item":"at/a/{id}","lr":"at/a","areas":[],"c":[[{lon},{from}],[{lon},{to}]]}}"#
+            )
+        };
+        let ways = [line(1, 11.3, 47.18, 47.198), line(2, 11.30026, 47.187, 47.1906), line(3, 11.30052, 47.188, 47.1889)];
+        let frame = Frame::at(crate::earth::to_mercator(11.3, 47.189), 40_075_016.68, 47.189);
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let json = format!(r#"{{"v":1,"areas":[],"lifts":[{}]}}"#, order.map(|k| ways[k].clone()).join(","));
+            let data = SkiData::merge("", &[Some(&json)]).unwrap();
+            let (lifts, twins) = lifts_and_info_of_resort(&data, "at/a", &frame);
+            assert_eq!((lifts.len(), lifts[0].0.id.as_str(), lifts[0].0.items.len()), (1, "way/1", 3), "{order:?}");
+            assert_eq!(twins.iter().map(|t| t.drawn_as).collect::<Vec<_>>(), [0, 0], "{order:?}");
+        }
     }
 }
