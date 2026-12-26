@@ -46,6 +46,7 @@ const HUNG_TALLEST: f64 = 4.0; // where it wouldn't, the pylons either side are 
 const HUNG_EXTRA: usize = 256; // ...at most this many times
 const PASSING_HALF: f64 = 0.07; // a funicular's passing loop: this part of its line each side of the middle,
 const PASSING_EASE: f64 = 0.05; // ...and this part either end of it, where its tracks part and meet again
+const TURN_M: f64 = 10.0; // where a lift's line bends, its cables and chairs turn over this far either side
 const DASHES_M: f64 = 4.0; // a tunnel's dashes, this many times cable_height long (and the gaps between them)
 const DASH_LIFT: f64 = 2.0; // ...this many cartoon units over the ground
 
@@ -402,8 +403,10 @@ struct Line {
     map: Option<[Point; 2]>,
     /// What the map says it is, when it is on the map.
     facts: Option<LiftFacts>,
-    /// The map's whole line, bottom first, where it bends (a funicular's track): empty for a straight one.
+    /// The map's whole line, bottom first, where it bends (a track, a cable's angle stations): empty for a straight one.
     path: Vec<Point>,
+    /// Where only some of it is underground (ResortLift::under).
+    under: Vec<[f64; 2]>,
     /// Under the ground: only its stations are drawn, and a dashed line between them.
     tunnel: bool,
     /// Which of meta.resort_lifts it is, for one of the resort's lifts nobody rode (standing_lines).
@@ -412,6 +415,17 @@ struct Line {
     open: Option<bool>,
     /// Open only as in preparation (ResortLift::preparation).
     preparation: bool,
+}
+
+impl Line {
+    /// Which way it goes (a unit) at its bottom, and at its top: the same for a straight one.
+    fn ways(&self) -> [Point; 2] {
+        match &self.path[..] {
+            [a, b, .., c, d] => [unit(sub(*b, *a)), unit(sub(*d, *c))],
+            [a, b, c] => [unit(sub(*b, *a)), unit(sub(*c, *b))],
+            _ => [self.axis, self.axis],
+        }
+    }
 }
 
 /// A line that bends, in local units: its points, and how far along it each is, 0 to 1.
@@ -448,6 +462,50 @@ impl Path {
         (add(a, scale(sub(b, a), t)), unit(sub(b, a)))
     }
 
+    /// Which way it goes at f (a unit), turning over `turn` (a part of its length) either side of each bend,
+    /// so what runs beside it, and the chairs on it, don't jump there.
+    fn way(&self, f: f64, turn: f64) -> Point {
+        let k = self.at.partition_point(|&a| a <= f).clamp(1, self.points.len() - 1);
+        let heading = |k: usize| unit(sub(self.points[k], self.points[k - 1]));
+        // Half the turn is made at the bend: this much of it, `d` from the one at the end `other` shares.
+        let near = |d: f64, other: usize| {
+            let room = turn.min((self.at[k] - self.at[k - 1]) / 2.0).min((self.at[other] - self.at[other - 1]) / 2.0);
+            if d < room { 0.5 * (1.0 - d / room) } else { 0.0 }
+        };
+        let (mut other, mut part) = (k, 0.0);
+        if k > 1 {
+            (other, part) = (k - 1, near(f - self.at[k - 1], k - 1));
+        }
+        if k + 1 < self.points.len() {
+            let ahead = near(self.at[k] - f, k + 1);
+            if ahead > part {
+                (other, part) = (k + 1, ahead);
+            }
+        }
+        if part == 0.0 { heading(k) } else { unit(add(scale(heading(k), 1.0 - part), scale(heading(other), part))) }
+    }
+
+    /// Where along it, 0 to 1, it bends.
+    fn bends(&self) -> &[f64] {
+        &self.at[1..self.at.len() - 1]
+    }
+
+    /// `spans` even spans' ends, 0 to 1, but one at each bend: the nearest moved there, or one more.
+    fn posts(&self, spans: usize) -> Vec<f64> {
+        let mut posts: Vec<f64> = (0..=spans).map(|k| k as f64 / spans as f64).collect();
+        for &bend in self.bends() {
+            let k = js_round(bend * spans as f64) as usize;
+            let even = k as f64 / spans as f64;
+            match posts.iter().position(|&p| p == even) {
+                Some(i) if k > 0 && k < spans => posts[i] = bend,
+                _ => posts.push(bend),
+            }
+        }
+        posts.sort_by(f64::total_cmp);
+        posts.dedup();
+        posts
+    }
+
     /// How far along it, 0 to 1, the point on it nearest p is.
     fn f_of(&self, p: Point) -> f64 {
         let mut best = (f64::INFINITY, 0.0);
@@ -481,8 +539,13 @@ struct Lift {
     ht: f64,
     /// Spans between its stations, pylons at each end of one.
     spans: usize,
-    /// Its track, where it bends (Line::path).
+    /// Its line, where it bends (Line::path).
     path: Option<Path>,
+    /// Where its pylons stand along it when it bends, 0 to 1 with its stations, one at each bend: empty for a
+    /// straight one (they're evenly spaced), and one on the ground.
+    posts: Vec<f64>,
+    /// Where only some of it is underground (Line::under).
+    under: Vec<[f64; 2]>,
     /// Its cable's [f, height] at its stations and pylons, bottom first: an aerial tramway's ropes
     /// (tram_knots), or a chairlift's or gondola's following the ground (hung_knots). Empty for the others.
     knots: Vec<[f64; 2]>,
@@ -536,7 +599,7 @@ impl Lift {
     fn normal_at(&self, f: f64) -> Point {
         match &self.path {
             Some(path) => {
-                let ahead = path.point(f).1;
+                let ahead = path.way(f, TURN_M / self.length);
                 [-ahead[1], ahead[0]]
             }
             None => self.normal,
@@ -547,11 +610,16 @@ impl Lift {
     fn yaw_at(&self, f: f64) -> f64 {
         match &self.path {
             Some(path) => {
-                let ahead = path.point(f).1;
+                let ahead = path.way(f, TURN_M / self.length);
                 ahead[0].atan2(ahead[1])
             }
             None => self.yaw,
         }
+    }
+
+    /// Whether it's underground at f, where only some of it is.
+    fn under(&self, f: f64) -> bool {
+        self.under.iter().any(|&[from, to]| (from..=to).contains(&f))
     }
 
     /// How far up it, 0 to 1, a point beside it is.
@@ -829,7 +897,7 @@ impl Lifts {
         let on_wheel = |f: f64, angle: f64| {
             let (a, b) = (self.at(lift, f, 1.0), self.at(lift, f, -1.0));
             let (out_x, out_z) = ((a[0] - b[0]) / 2.0, (a[2] - b[2]) / 2.0);
-            let (ahead_x, ahead_z) = (lift.yaw.sin() * gap, lift.yaw.cos() * gap);
+            let (ahead_x, ahead_z) = (lift.yaw_at(f).sin() * gap, lift.yaw_at(f).cos() * gap);
             let (c, s) = (angle.cos(), angle.sin());
             (
                 [(a[0] + b[0]) / 2.0 + out_x * c + ahead_x * s, a[1], (a[2] + b[2]) / 2.0 + out_z * c + ahead_z * s],
@@ -839,14 +907,14 @@ impl Lifts {
         };
         let d = wrap(distance, lift.loop_length);
         if d < length {
-            return (self.at(lift, d / length, 1.0), lift.yaw, d / length);
+            return (self.at(lift, d / length, 1.0), lift.yaw_at(d / length), d / length);
         }
         if d < length + wheel_length {
             return on_wheel(1.0, (d - length) / gap);
         }
         if d < 2.0 * length + wheel_length {
             let f = 1.0 - (d - length - wheel_length) / length;
-            return (self.at(lift, f, -1.0), lift.yaw + PI, f);
+            return (self.at(lift, f, -1.0), lift.yaw_at(f) + PI, f);
         }
         on_wheel(0.0, PI + (d - 2.0 * length - wheel_length) / gap)
     }
@@ -914,6 +982,9 @@ impl Lifts {
                 let car = usize::from(start > 0.0);
                 let up = lift.shuttle_f(run);
                 let f = if car == 0 { up } else { 1.0 - up };
+                if lift.under(f) {
+                    continue;
+                }
                 let mut chair = self.car(lift, f, car, i as f64 * 1.7, &sway, car == 0 && rider.is_some());
                 chair.yours = car == 0 && rider == Some(YOU);
                 out.push(chair);
@@ -927,7 +998,7 @@ impl Lifts {
                     let at = self.at(lift, f, 0.0);
                     out.push(Chair {
                         at,
-                        yaw: lift.yaw,
+                        yaw: lift.yaw_at(f),
                         pitch: self.slope(lift, f),
                         occupied: false,
                         kind,
@@ -970,7 +1041,7 @@ impl Lifts {
             let stretch = lift.kind.drags().then(|| self.slack(lift, at.f) / model_unit);
             out.push(Chair {
                 at: self.at(lift, at.f, 1.0),
-                yaw: lift.yaw,
+                yaw: lift.yaw_at(at.f),
                 pitch: sway(at.f, 0.0),
                 occupied: true,
                 kind: lift.kind,
@@ -1087,6 +1158,10 @@ fn tram_knots(lift: &Lift, place: &Place) -> Vec<[f64; 2]> {
     let height = place.sizes.cable_height;
     let ground = |f: f64| place.ground_at(lift.point(f));
     let mut knots = vec![[0.0, lift.hb], [1.0, lift.ht]];
+    // One wherever its line bends.
+    for &f in lift.path.as_ref().map_or(&[][..], Path::bends) {
+        knots.insert(knots.len() - 1, [f, ground(f) + height * TRAM_TOWER]);
+    }
     for _ in 0..TRAM_TOWERS {
         let worst = (1..TRAM_SAMPLES)
             .map(|k| k as f64 / TRAM_SAMPLES as f64)
@@ -1125,7 +1200,9 @@ fn hung_knots(lift: &Lift, place: &Place) -> Vec<[f64; 2]> {
         [-1.0, 0.0, 1.0].map(|w| place.ground_at(add(p, scale(n, w * gap)))).into_iter().fold(f64::NEG_INFINITY, f64::max) + clear
     };
     let spans = lift.spans as f64;
-    let mut knots: Vec<[f64; 2]> = (0..=lift.spans).map(|k| k as f64 / spans).map(|f| [f, under(f) + height]).collect();
+    let even = || (0..=lift.spans).map(|k| k as f64 / spans).collect();
+    let posts: Vec<f64> = if lift.posts.is_empty() { even() } else { lift.posts.clone() };
+    let mut knots: Vec<[f64; 2]> = posts.into_iter().map(|f| [f, under(f) + height]).collect();
     let last = knots.len() - 1;
     knots[0][1] = lift.hb;
     knots[last][1] = lift.ht;
@@ -1410,6 +1487,7 @@ fn standing_lines(meta: &DayMeta, ridden: &[Line], land: &Land, centre: Point, g
                 map: Some(lift.line),
                 facts: Some(lift.facts.clone()),
                 path: lift.path.clone(),
+                under: lift.under.clone(),
                 tunnel: false,
                 resort: Some(index),
                 open: lift.open,
@@ -1446,7 +1524,7 @@ fn matched_line(rides: &[Ride], group: Vec<usize>, m: &RecognisedLift) -> Line {
     };
     let bottoms = ats(group.iter().map(|&r| rides[r].bottom).collect());
     let tops = ats(group.iter().map(|&r| rides[r].top).collect());
-    // A track that bends runs all of the map's line: its stations are where the track ends.
+    // One that bends runs all of the map's line: its stations are where that ends.
     let bends = m.path.len() >= 3;
     Line {
         kind: m.kind,
@@ -1456,11 +1534,12 @@ fn matched_line(rides: &[Ride], group: Vec<usize>, m: &RecognisedLift) -> Line {
         top: if bends { end } else { on_line(tops[tops.len() - 1]) },
         middle_bottom: false,
         middle_top: false,
-        usual_bottom: on_line(bottoms[bottoms.len() >> 1]),
-        usual_top: on_line(tops[tops.len() >> 1]),
+        usual_bottom: if bends { start } else { on_line(bottoms[bottoms.len() >> 1]) },
+        usual_top: if bends { end } else { on_line(tops[tops.len() >> 1]) },
         map: Some(m.line),
         facts: Some(m.facts.clone()),
         path: m.path.clone(),
+        under: Vec::new(),
         tunnel: false,
         resort: None,
         open: None,
@@ -1498,6 +1577,7 @@ fn fitted_line(rides: &[Ride], group: Vec<usize>) -> Line {
         map: None,
         facts: None,
         path: Vec::new(),
+        under: Vec::new(),
         tunnel: false,
         resort: None,
         open: None,
@@ -1518,7 +1598,7 @@ fn place_middle_stations(lines: &mut [Line], place: &Place) -> Vec<Station> {
                 && !lines[lower].kind.on_ground()
                 && !lines[l].kind.shuttles()
                 && !lines[lower].kind.shuttles()
-                && dot(lines[l].axis, lines[lower].axis) > cos_deg(MIDDLE_DEG)
+                && dot(lines[l].ways()[0], lines[lower].ways()[1]) > cos_deg(MIDDLE_DEG)
                 && match (lines[lower].map, lines[l].map) {
                     (Some([_, top]), Some([bottom, _])) => hypot(sub(bottom, top)) * ground_scale < MAP_MIDDLE_M,
                     _ => hypot(sub(lines[l].usual_bottom, lines[lower].usual_top)) * ground_scale < MIDDLE_M,
@@ -1526,7 +1606,7 @@ fn place_middle_stations(lines: &mut [Line], place: &Place) -> Vec<Station> {
         });
         let Some(upper) = upper else { continue };
         let middle = scale(add(lines[lower].usual_top, lines[upper].usual_bottom), 0.5);
-        let way = unit(add(lines[lower].axis, lines[upper].axis));
+        let way = unit(add(lines[lower].ways()[1], lines[upper].ways()[0]));
         lines[lower].top = sub(middle, scale(way, sizes.middle_gap / 2.0 / ground_scale));
         lines[upper].bottom = add(middle, scale(way, sizes.middle_gap / 2.0 / ground_scale));
         lines[lower].middle_top = true;
@@ -1572,7 +1652,7 @@ fn rig_lifts(lines: &[Line], rides: &mut [Ride], place: &Place, stations: &mut V
         if !line.middle_bottom {
             stations.push(Station {
                 at: place.world(lift.bottom, place.ground_at(lift.bottom)),
-                yaw: lift.yaw,
+                yaw: lift.yaw_at(0.0),
                 pitch: None,
                 middle: false,
                 kind: line.kind,
@@ -1584,7 +1664,7 @@ fn rig_lifts(lines: &[Line], rides: &mut [Ride], place: &Place, stations: &mut V
         if !line.middle_top {
             stations.push(Station {
                 at: place.world(lift.top, place.ground_at(lift.top)),
-                yaw: lift.yaw + PI,
+                yaw: lift.yaw_at(1.0) + PI,
                 pitch: None,
                 middle: false,
                 kind: line.kind,
@@ -1623,13 +1703,22 @@ fn lift_on(line: &Line, rides: &[Ride], place: &Place) -> (Lift, f64) {
     let (bottom, top) = (line.bottom, line.top);
     let axis = unit(sub(top, bottom));
     let normal = [-axis[1], axis[0]];
-    let path = Path::of(&line.path);
+    // A line that bends still runs between the lift's own stations: a middle one moves them a little, as a twin does.
+    let mut points = line.path.clone();
+    if let [first, .., last] = &mut points[..] {
+        (*first, *last) = (bottom, top);
+    }
+    let path = Path::of(&points);
     let length = path.as_ref().map_or(hypot(sub(top, bottom)), |p| p.length) * ground_scale;
     let yaw = axis[0].atan2(axis[1]);
     let hb = place.ground_at(bottom) + sizes.height(line.kind);
     let ht = place.ground_at(top) + sizes.height(line.kind);
     // The lift's speed: how far you went along it per second, over all your rides of it.
-    let ridden = line.group.iter().fold(0.0, |sum, &r| sum + dot(sub(rides[r].top, rides[r].bottom), axis) * ground_scale);
+    let gone = |ride: &Ride| match &path {
+        Some(path) => (path.f_of(ride.top) - path.f_of(ride.bottom)) * path.length,
+        None => dot(sub(ride.top, ride.bottom), axis),
+    };
+    let ridden = line.group.iter().fold(0.0, |sum, &r| sum + gone(&rides[r]) * ground_scale);
     let seconds = line.group.iter().fold(0.0, |sum, &r| sum + (rides[r].end - rides[r].start));
     let speed = if ridden > 0.0 && seconds > 0.0 {
         ridden / seconds
@@ -1671,7 +1760,9 @@ fn lift_on(line: &Line, rides: &[Ride], place: &Place) -> (Lift, f64) {
         hb,
         ht,
         spans,
+        posts: path.as_ref().filter(|_| !line.kind.on_ground()).map_or(Vec::new(), |p| p.posts(spans)),
         path,
+        under: line.under.clone(),
         knots: Vec::new(),
         wait,
         tunnel: line.tunnel,
@@ -1684,6 +1775,10 @@ fn lift_on(line: &Line, rides: &[Ride], place: &Place) -> (Lift, f64) {
         lift.spans = lift.knots.len() - 1;
     } else if hangs(&lift, sizes) {
         lift.knots = hung_knots(&lift, place);
+        lift.spans = lift.knots.len() - 1;
+    } else if sizes.follow_ground && !lift.tunnel && !lift.posts.is_empty() {
+        // A drag lift that bends: as high at every pylon as a straight one.
+        lift.knots = lift.posts.iter().map(|&f| [f, place.ground_at(lift.point(f)) + sizes.height(lift.kind)]).collect();
         lift.spans = lift.knots.len() - 1;
     }
     (lift, chairs_round)
@@ -1713,12 +1808,12 @@ fn cable_segments(lift: &Lift, place: &Place, segments: &mut Vec<f32>) {
             }
         }
     };
+    // Dashes over the ground along it, a few straight pieces each, as maps draw a tunnel.
+    let over = |f: f64| {
+        let p = lift.point(f);
+        place.world(p, place.ground_at(p) + DASH_LIFT * place.sizes.px_m)
+    };
     if lift.tunnel {
-        // Dashes over the ground along it, a few straight pieces each, as maps draw a tunnel.
-        let over = |f: f64| {
-            let p = lift.point(f);
-            place.world(p, place.ground_at(p) + DASH_LIFT * place.sizes.px_m)
-        };
         dashed(&over, lift.length, place, segments);
         return;
     }
@@ -1726,19 +1821,21 @@ fn cable_segments(lift: &Lift, place: &Place, segments: &mut Vec<f32>) {
     if lift.kind == LiftKind::Funicular {
         // Its track, as one line along the middle, a piece for each of the track's.
         let pieces = lift.spans.max(LIFT_PIECES);
-        for k in 0..pieces {
+        for k in (0..pieces).filter(|&k| !lift.under((k as f64 + 0.5) / pieces as f64)) {
             piece(on(k as f64 / pieces as f64, 0.0), on((k + 1) as f64 / pieces as f64, 0.0));
+        }
+        for &[from, to] in &lift.under {
+            dashed(&|t| over(from + (to - from) * t), lift.length * (to - from), place, segments);
         }
         return;
     }
     // Where it bends: a hanging lift's cable at each pylon, wherever they stand, and a few times between.
-    let fs: Vec<f64> = if hangs(lift, place.sizes) {
-        let between = LIFT_PIECES.div_ceil(lift.spans).max(1);
-        let mut fs: Vec<f64> = lift
-            .knots
-            .windows(2)
-            .flat_map(|w| (0..between).map(move |k| w[0][0] + (w[1][0] - w[0][0]) * k as f64 / between as f64))
-            .collect();
+    // So does any that bends: a piece ends at each bend.
+    let fs: Vec<f64> = if hangs(lift, place.sizes) || !lift.posts.is_empty() {
+        let posts: Vec<f64> = if lift.knots.is_empty() { lift.posts.clone() } else { lift.knots.iter().map(|k| k[0]).collect() };
+        let between = if lift.kind == LiftKind::Tram { LIFT_PIECES } else { LIFT_PIECES.div_ceil(posts.len() - 1).max(1) };
+        let mut fs: Vec<f64> =
+            posts.windows(2).flat_map(|w| (0..between).map(move |k| w[0] + (w[1] - w[0]) * k as f64 / between as f64)).collect();
         fs.push(1.0);
         fs
     } else {
@@ -1772,14 +1869,14 @@ fn pylons_of(lift: &Lift, place: &Place, pylons: &mut Vec<Pylon>) {
     let sizes = place.sizes;
     let spans = lift.spans as f64;
     let gap = sizes.gap(lift.kind, lift.variant);
-    let side = [lift.normal[0] * gap, 0.0, lift.normal[1] * gap];
     let mut put_at = |f: f64, pitch: f64, way: f64| {
         let (p, h) = cable_line(place.ground, sizes, lift, f);
-        let p = add(p, scale(lift.normal_at(f), way * gap / place.ground_scale));
+        let normal = lift.normal_at(f);
+        let p = add(p, scale(normal, way * gap / place.ground_scale));
         pylons.push(Pylon {
             foot: place.world(p, place.ground_at(p)),
             top: place.world(p, h),
-            side,
+            side: [normal[0] * gap, 0.0, normal[1] * gap],
             yaw: lift.yaw_at(f),
             pitch,
             kind: lift.kind,
@@ -1790,7 +1887,7 @@ fn pylons_of(lift: &Lift, place: &Place, pylons: &mut Vec<Pylon>) {
         // Its track, a piece in the middle of each span, tipped up the slope: two through the passing
         // loop, where the cars go either side.
         let piece = lift.length / spans;
-        for k in 0..lift.spans {
+        for k in (0..lift.spans).filter(|&k| !lift.under((k as f64 + 0.5) / spans)) {
             let ground = |f: f64| cable_line(place.ground, sizes, lift, f).1;
             let (f0, f1) = (k as f64 / spans, (k as f64 + 1.0) / spans);
             let (f, pitch) = ((f0 + f1) / 2.0, (ground(f1) - ground(f0)).atan2(piece));
@@ -1817,6 +1914,12 @@ fn pylons_of(lift: &Lift, place: &Place, pylons: &mut Vec<Pylon>) {
             let ground = |f: f64| cable_line(place.ground, sizes, lift, f).1;
             let (f0, f1) = (k as f64 / spans, (k as f64 + 1.0) / spans);
             put((f0 + f1) / 2.0, (ground(f1) - ground(f0)).atan2(piece));
+        }
+        return;
+    }
+    if !lift.posts.is_empty() {
+        for &f in &lift.posts[1..lift.posts.len() - 1] {
+            put(f, 0.0);
         }
         return;
     }
@@ -1878,6 +1981,8 @@ mod tests {
             ht: 0.0,
             spans: 1,
             path: None,
+            posts: Vec::new(),
+            under: Vec::new(),
             knots: Vec::new(),
             wait,
             tunnel: false,
@@ -1961,6 +2066,7 @@ mod tests {
             map: None,
             facts: None,
             path: Vec::new(),
+            under: Vec::new(),
             tunnel: false,
             resort: None,
             open: None,
@@ -1972,6 +2078,18 @@ mod tests {
             let f = k as f64 / 400.0;
             let (p, h) = cable_line(&ground, &sizes, &lift, f);
             assert!(h - ground.at(p[0], p[1]) >= reach, "a cabin in the land at {f}");
+        }
+    }
+
+    #[test]
+    fn a_path_has_a_pylon_at_each_bend_and_turns_smoothly_there() {
+        let path = Path::of(&[[0.0, 0.0], [0.0, 700.0], [300.0, 700.0]]).unwrap();
+        assert_eq!(path.posts(5), [0.0, 0.2, 0.4, 0.6, 0.7, 1.0]);
+        assert_eq!(path.posts(1), [0.0, 0.7, 1.0]);
+        let half = 0.5_f64.sqrt();
+        for (f, [x, y]) in [(0.68, [0.0, 1.0]), (0.7, [half, half]), (0.72, [1.0, 0.0])] {
+            let way = path.way(f, 0.01);
+            assert!((way[0] - x).abs() < 1e-9 && (way[1] - y).abs() < 1e-9, "{way:?} at {f}");
         }
     }
 

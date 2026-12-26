@@ -215,6 +215,7 @@ mod tests {
             kind: LiftKind::Gondola,
             id: "1".into(),
             line: [[0.0, 0.0], [1.0, 1.0]],
+            under: Vec::new(),
             path: Vec::new(),
             facts: LiftFacts::default(),
             items: items.iter().map(|&i| i.to_owned()).collect(),
