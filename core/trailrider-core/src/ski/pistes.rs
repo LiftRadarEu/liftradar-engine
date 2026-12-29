@@ -70,12 +70,12 @@ pub(super) fn pistes_of(day: &Day, runs: &[SkiRun]) -> Vec<Piste> {
     out
 }
 
-/// A liftradar resort's pistes (`lr`, <country>/<id>), with no day, in `frame`'s units, each with
+/// A liftradar resort's pistes (those whose `lr`, <country>/<id>, it is `of`: a linked area's are several resorts'), with no day, in `frame`'s units, each with
 /// what the map says of it for a page to show.
-pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], lr: &str) -> Vec<(Piste, PisteInfo)> {
+pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], of: impl Fn(Option<&str>) -> bool) -> Vec<(Piste, PisteInfo)> {
     let to_local = |points: &[Point2]| points.iter().map(|&[lon, lat]| frame.local(lon, lat)).collect::<Vec<Point2>>();
     let mut out = Vec::new();
-    for run in runs.iter().filter(|r| r.lr.as_deref() == Some(lr)) {
+    for run in runs.iter().filter(|r| of(r.lr.as_deref())) {
         let Some(colour) = colour_of(run) else { continue };
         let also = shared_with(run, colour, runs);
         let info = |length_m: Option<f64>| PisteInfo {
