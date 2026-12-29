@@ -22,7 +22,8 @@ const ROAD_EDGE = '#4e4b47';
 /**
  * The pistes of `meta` over the square of half-width `half` (in the samples' units) around (cx, cy),
  * `size` pixels wide, north up, as the street map is. `groundScale` turns those units into metres on
- * the ground. `wide`: the lines this many times as wide as they are, for land so big they would be lost on it. `under`: the villages and roads round a resort, painted first. Null when there's nothing.
+ * the ground. `under`: the villages and roads round a resort, painted first. `wide`: the lines this many
+ * times as wide as they are, for land so big they would be lost on it. Null when there's nothing.
  */
 export function paintPistes(
   meta: DayMeta,
