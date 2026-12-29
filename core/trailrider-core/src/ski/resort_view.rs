@@ -21,19 +21,50 @@ pub struct ResortPlace {
     pub id: String,
     pub name: String,
     pub outline: Vec<Point2>,
+    /// The other resorts drawn with it as one, by their liftradar ids: a linked ski area's (find_area).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     /// The box (west, south, east, north) its land goes round, instead of the outline's own: a terrain pack's, made
     /// for the outline of its day, which the tiles' weekly build may have changed since.
     #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
     pub land_box: Option<[f64; 4]>,
 }
 
+impl ResortPlace {
+    /// Whether `lr` is this resort, or one of those drawn with it.
+    fn has(&self, lr: Option<&str>) -> bool {
+        lr.is_some_and(|lr| self.id == lr || self.also.iter().any(|id| id == lr))
+    }
+}
+
+/// The resorts `lrs` (<country>/<id>) in resorts.geojson's text as one place, a linked ski area called `name`: every
+/// outline of theirs, and their lifts and pistes when it's drawn. Those without an outline are left out; None when
+/// none has one. An error when the text isn't JSON.
+pub fn find_area(resorts: &str, lrs: &[String], name: &str) -> Result<Option<ResortPlace>, serde_json::Error> {
+    let mut area: Option<ResortPlace> = None;
+    let all: Value = serde_json::from_str(resorts)?;
+    for lr in lrs {
+        let Some(place) = place_of(&all, lr) else { continue };
+        match &mut area {
+            None => area = Some(ResortPlace { name: name.to_owned(), ..place }),
+            Some(area) if !area.has(Some(lr)) => {
+                area.outline.extend(place.outline);
+                area.also.push(place.id);
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(area)
+}
+
 /// The resort `lr` in resorts.geojson's text, if it's there with an outline; its name is its
 /// `name`, else its first ski area's, else its id. An error when the text isn't JSON.
 pub fn find_resort(resorts: &str, lr: &str) -> Result<Option<ResortPlace>, serde_json::Error> {
-    let all: Value = serde_json::from_str(resorts)?;
-    let Some(feature) = all["features"].as_array().and_then(|fs| fs.iter().find(|f| f["properties"]["id"].as_str() == Some(lr))) else {
-        return Ok(None);
-    };
+    Ok(place_of(&serde_json::from_str(resorts)?, lr))
+}
+
+fn place_of(resorts: &Value, lr: &str) -> Option<ResortPlace> {
+    let feature = resorts["features"].as_array()?.iter().find(|f| f["properties"]["id"].as_str() == Some(lr))?;
     let geometry = &feature["geometry"];
     let polygons: Vec<&Value> = match geometry["type"].as_str() {
         Some("MultiPolygon") => geometry["coordinates"].as_array().map(|ps| ps.iter().collect()).unwrap_or_default(),
@@ -49,11 +80,11 @@ pub fn find_resort(resorts: &str, lr: &str) -> Result<Option<ResortPlace>, serde
         .filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]))
         .collect();
     if outline.is_empty() {
-        return Ok(None);
+        return None;
     }
     let properties = &feature["properties"];
     let name = properties["name"].as_str().or_else(|| properties["areas"][0].as_str()).unwrap_or(lr).to_owned();
-    Ok(Some(ResortPlace { id: lr.to_owned(), name, outline, land_box: None }))
+    Some(ResortPlace { id: lr.to_owned(), name, outline, also: Vec::new(), land_box: None })
 }
 
 /// The zoom-10 ski tiles under an outline's box, column by column.
@@ -190,9 +221,9 @@ pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option
         _ => plan_resort(&place.outline, margin_m)?,
     };
     let frame = Frame::at(land.origin, land.unit_m, land.lat);
-    let (lifts, twins) = lifts_and_info_of_resort(data, &place.id, &frame);
+    let (lifts, twins) = lifts_and_info_of_resort(data, |lr| place.has(lr), &frame);
     let (lifts, lift_info) = lifts.into_iter().unzip();
-    let (pistes, piste_info) = pistes_of_resort(&frame, &data.runs, &place.id).into_iter().unzip();
+    let (pistes, piste_info) = pistes_of_resort(&frame, &data.runs, |lr| place.has(lr)).into_iter().unzip();
     Some(ResortView {
         name: place.name.clone(),
         land,
@@ -238,6 +269,45 @@ mod tests {
             piste_info: Vec::new(),
             twins: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_area_is_its_resorts_outlines_lifts_and_pistes_as_one() {
+        let square = |id: &str, w: f64| {
+            format!(
+                r#"{{"properties": {{"id": "{id}", "name": "{id}"}}, "geometry": {{"type": "Polygon",
+                "coordinates": [[[{w}, 45.3], [{e}, 45.3], [{e}, 45.31], [{w}, 45.3]]]}}}}"#,
+                e = w + 0.01
+            )
+        };
+        let resorts = format!(r#"{{"features": [{}, {}, {}]}}"#, square("fr/a", 6.5), square("fr/b", 6.6), square("fr/c", 6.7));
+        let ids = |ids: &[&str]| ids.iter().map(|&i| i.to_owned()).collect::<Vec<_>>();
+        let area = find_area(&resorts, &ids(&["fr/a", "fr/none", "fr/b", "fr/a"]), "A and B").unwrap().unwrap();
+        assert_eq!((area.name.as_str(), area.id.as_str(), area.also.as_slice()), ("A and B", "fr/a", ids(&["fr/b"]).as_slice()));
+        assert_eq!(area.outline.len(), 8);
+        assert_eq!(find_area(&resorts, &ids(&["fr/none"]), "None").unwrap(), None);
+
+        let lift = |lr: &str, w: f64| {
+            format!(r#"{{"type": "gondola", "lr": "{lr}", "areas": [], "c": [[{w}, 45.3, 1000], [{w}, 45.309, 1500]]}}"#)
+        };
+        let run = |lr: &str, w: f64| {
+            format!(r#"{{"uses": ["downhill"], "difficulty": "easy", "lr": "{lr}", "areas": [], "c": [[{w}, 45.309], [{w}, 45.3]]}}"#)
+        };
+        let tile = format!(
+            r#"{{"v": 1, "areas": [], "lifts": [{}, {}, {}], "runs": [{}, {}, {}]}}"#,
+            lift("fr/a", 6.501),
+            lift("fr/b", 6.601),
+            lift("fr/c", 6.701),
+            run("fr/a", 6.502),
+            run("fr/b", 6.602),
+            run("fr/c", 6.702)
+        );
+        let data = SkiData::merge("", &[Some(tile.as_str())]).unwrap();
+        let view = resort_view(&data, &area, 500.0).unwrap();
+        assert_eq!((view.name.as_str(), view.lifts.len(), view.pistes.len()), ("A and B", 2, 2));
+        let one = resort_view(&data, &find_resort(&resorts, "fr/a").unwrap().unwrap(), 500.0).unwrap();
+        assert_eq!((one.lifts.len(), one.pistes.len()), (1, 1));
+        assert!(view.land.half_m > 4.0 * one.land.half_m - 2000.0);
     }
 
     #[test]

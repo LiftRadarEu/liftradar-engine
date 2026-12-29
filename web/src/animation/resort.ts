@@ -44,6 +44,11 @@ import { buildTowns, fetchTowns } from './towns.ts';
 export interface ResortViewOptions {
   /** `<country>/<id>`, as liftradar has it. */
   resort: string;
+  /**
+   * A linked ski area drawn as one, in place of `resort`: its name, and its resorts (`<country>/<id>`), every lift
+   * and piste of theirs on the land round them all. One without an outline in the ski tiles is left out.
+   */
+  area?: { name: string; resorts: string[] };
   /** The site the ski tiles are fetched from (their `/ski/v1/`): tiles.liftradar.eu when unset. */
   base?: string;
   /** Metres a model unit, for the lifts (look.json's `lift3d` sizes are in units) and the trees; look.json's `resort` when unset. */
@@ -146,6 +151,9 @@ const IDLE_FPS = 20;
 const ZOOM_RANGE = [0.02, 4];
 const SEEN_M = 95000; // the alpine map's horizon
 const ALPINE_PITCH_DEG = 20; // low enough to see it
+// A linked area with land wider than this each way has its pistes drawn wider, up to so many times.
+const AREA_WIDE_FROM_M = 4500;
+const AREA_WIDEST = 2.5;
 const HOUSES_TO = 0.9; // of the way to a cut-out piece's edge, where its land is half gone
 const EYE_UP_M = 25; // its camera stays this far over the ground
 // The sun counts as up from this high (radians, 2°): lower, the land is mostly in shadow.
@@ -178,6 +186,7 @@ const on = (site: string | undefined) => (url: string) =>
  * pack's `box`, on that pack's land, though the outline may have changed since. */
 async function loadResort(
   id: string,
+  area: ResortViewOptions['area'],
   marginM: number,
   site?: string,
   details: string[] = [],
@@ -189,8 +198,8 @@ async function loadResort(
   const meta = await json<{ build: string; resorts: string; attribution: string }>(at(core.skiMetaUrl()));
   if (!meta) throw new Error('no ski tiles');
   const resorts = await (await fetched(`${base}${meta.resorts}?b=${meta.build}`))?.text();
-  const found = resorts && core.findResort(resorts, id);
-  if (!found) throw new Error(`no outline for ${id}`);
+  const found = resorts && (area ? core.findArea(resorts, area.resorts, area.name) : core.findResort(resorts, id));
+  if (!found) throw new Error(`no outline for ${area?.name ?? id}`);
   const xy = core.resortTiles(found);
   const place = box ? JSON.stringify({ ...JSON.parse(found), box }) : found;
   const urls = Array.from({ length: xy.length / 2 }, (_, k) => at(core.skiTileUrl(xy[2 * k]!, xy[2 * k + 1]!, meta.build)));
@@ -223,13 +232,16 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     options.onStatus('tiles');
     const R = LOOK.resort;
     const liftM = options.liftM ?? R.liftM;
-    const pack = options.alpine
-      ? await loadAlpine(options.alpine, options.resort, options.quality ?? guessQuality()).catch(() => null)
-      : null;
+    // A pack is one resort's land: a linked area goes without.
+    const pack =
+      options.alpine && !options.area
+        ? await loadAlpine(options.alpine, options.resort, options.quality ?? guessQuality()).catch(() => null)
+        : null;
     if (destroyed) return pack?.core.free();
     if (pack) cleanups.push(() => pack.core.free());
     const resort = await loadResort(
       options.resort,
+      options.area,
       pack?.marginM ?? options.marginM ?? R.marginM,
       options.base,
       options.details,
@@ -303,8 +315,19 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     );
     // On the snow, the pistes but their tunnels' stretches: the trees grow over those.
     const open = lifts.openPistes ?? pistes;
+    // A linked area is several times a resort's size: its pistes wider by as much, so they show from where it's all seen.
+    const pisteScale = options.area ? Math.min(AREA_WIDEST, Math.max(1, halfM / AREA_WIDE_FROM_M)) : 1;
     const pisteMapPx = pack?.tier.pistePx ?? R.pisteMapPx;
-    const pisteMap = paintPistes(lifts.openPistes ? { ...meta, pistes: open } : meta, cx, cy, half, groundScale, pisteMapPx, under);
+    const pisteMap = paintPistes(
+      lifts.openPistes ? { ...meta, pistes: open } : meta,
+      cx,
+      cy,
+      half,
+      groundScale,
+      pisteMapPx,
+      under,
+      pisteScale,
+    );
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
     const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
     pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
@@ -321,7 +344,11 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         );
     const stage = withLift(
       createSolidPropStage([...pines, ...houses], () => treeM, false, REALISTIC_PROPS),
-      withMarks(createLiftsStage(lifts.parts, liftM, 'realistic'), [...lifts.marks, ...statusBalls(lifts.stations, liftM)], liftM),
+      withMarks(
+        createLiftsStage(lifts.parts, liftM, 'realistic'),
+        [...lifts.marks, ...statusBalls(lifts.stations, liftM, options.area ? AREA_BALL_PX : STATUS_BALL_PX)],
+        liftM,
+      ),
     );
     // No route: one point, far off, and a run that never starts, so nothing of it is drawn.
     const nowhere = Float32Array.of(1e7, 0, 1e7, 0);
@@ -738,11 +765,13 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
 const STATUS_BALL_RISE_M = 16;
 const STATUS_BALL_M = 2.4;
 const STATUS_BALL_PX = 9;
+/** ...and on a linked area, whose stations are many and close together. */
+const AREA_BALL_PX = 5;
 /** Metres a pixel at the ball closer than which it shrinks away, gone at 4/5 of that, where the roofs show the status. */
 const STATUS_BALL_FROM = 5;
 
 /** Over each station whose lift's status is known, a ball in it (models.wgsl's stationPaint), `unit` metres a model unit. */
-function statusBalls(stations: { at: Vec3; status?: number }[], unit: number): Mark[] {
+function statusBalls(stations: { at: Vec3; status?: number }[], unit: number, px: number): Mark[] {
   return stations
     .filter((s) => s.status)
     .map(({ at, status }) => ({
@@ -750,7 +779,7 @@ function statusBalls(stations: { at: Vec3; status?: number }[], unit: number): M
       yaw: 0,
       pitch: STATUS_BALL_FROM,
       model: 'statusBall',
-      stretch: STATUS_BALL_PX,
+      stretch: px,
       size: STATUS_BALL_M / unit,
       status: 10 + (status ?? 0),
     }));

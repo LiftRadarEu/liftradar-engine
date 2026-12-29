@@ -24,6 +24,14 @@ pub fn find_resort(resorts: &str, lr: &str) -> Result<Option<String>, JsError> {
     Ok(place.map(|p| to_json(&p)))
 }
 
+/// The resorts `lrs` (<country>/<id>) as one place, a linked ski area called `name`, as findResort's JSON; undefined
+/// when none has an outline.
+#[wasm_bindgen(js_name = findArea)]
+pub fn find_area(resorts: &str, lrs: Vec<String>, name: &str) -> Result<Option<String>, JsError> {
+    let place = ski::find_area(resorts, &lrs, name).map_err(|e| JsError::new(&format!("resorts.geojson: {e}")))?;
+    Ok(place.map(|p| to_json(&p)))
+}
+
 /// The zoom-10 tiles under a resort found by findResort (its JSON), `x, y` after each other.
 #[wasm_bindgen(js_name = resortTiles)]
 pub fn resort_tiles(place: &str) -> Result<Vec<u32>, JsError> {

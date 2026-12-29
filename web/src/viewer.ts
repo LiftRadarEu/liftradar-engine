@@ -12,6 +12,11 @@ export type ResortStatus = 'tiles' | 'terrain' | 'ready' | { error: string };
 export interface MountOptions {
   /** `<country>/<id>`, as liftradar has it. */
   resort: string;
+  /**
+   * A linked ski area drawn as one, in place of `resort`: its name, and its resorts (`<country>/<id>`), every lift
+   * and piste of theirs on the land round them all. One without an outline in the ski tiles is left out.
+   */
+  area?: { name: string; resorts: string[] };
   /** The site the ski tiles come from: https://tiles.liftradar.eu when unset. */
   base?: string;
   /**
@@ -111,6 +116,7 @@ export function mountResort(canvas: HTMLCanvasElement, options: MountOptions): M
   REAL.hour = options.hour ?? LOOK.resort.hour;
   const view = createResortViewer(canvas, {
     resort: options.resort,
+    ...(options.area ? { area: options.area } : {}),
     ...(options.base ? { base: options.base } : {}),
     ...(options.alpine ? { alpine: options.alpine } : {}),
     ...(options.details ? { details: options.details } : {}),

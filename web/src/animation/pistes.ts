@@ -22,9 +22,18 @@ const ROAD_EDGE = '#4e4b47';
 /**
  * The pistes of `meta` over the square of half-width `half` (in the samples' units) around (cx, cy),
  * `size` pixels wide, north up, as the street map is. `groundScale` turns those units into metres on
- * the ground. `under`: the villages and roads round a resort, painted first. Null when there's nothing.
+ * the ground. `wide`: the lines this many times as wide as they are, for land so big they would be lost on it. `under`: the villages and roads round a resort, painted first. Null when there's nothing.
  */
-export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number, groundScale: number, size: number, under?: UnderPistes) {
+export function paintPistes(
+  meta: DayMeta,
+  cx: number,
+  cy: number,
+  half: number,
+  groundScale: number,
+  size: number,
+  under?: UnderPistes,
+  wide = 1,
+) {
   const pistes = meta.pistes ?? [];
   if (!pistes.length && !under?.villages.length && !under?.roads.length) return null;
   const canvas = new OffscreenCanvas(size, size);
@@ -41,7 +50,7 @@ export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number,
     });
     if (close) ctx.closePath();
   };
-  const width = (LOOK.pistes.widthM / groundScale) * px;
+  const width = (LOOK.pistes.widthM / groundScale) * px * wide;
   ctx.lineJoin = ctx.lineCap = 'round';
   for (const ring of under?.villages ?? []) {
     path(ring, true);
@@ -74,6 +83,12 @@ export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number,
         ctx.strokeStyle = edge;
         ctx.lineWidth = Math.max(1, width * (piste.also ? 0.25 : 0.08));
         ctx.stroke();
+        if (wide > 1) {
+          // As much wider as the lines are, in its own colour: a narrow one would be lost beside them.
+          ctx.strokeStyle = fill;
+          ctx.lineWidth = width * (1 - 1 / wide);
+          ctx.stroke();
+        }
       }
     } else if (piste.line) {
       // A darker band under a narrower fill: the piste with its edges.

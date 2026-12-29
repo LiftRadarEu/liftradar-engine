@@ -305,13 +305,17 @@ pub(super) fn resort_lifts(day: &Day, data: &SkiData, rides: &[LiftRide], resort
 /// running, each once, in the units of `origin` and `unit_m`
 /// (as a day's meta has them) at latitude `lat`.
 pub fn lifts_of_resort(data: &SkiData, lr: &str, origin: Point2, unit_m: f64, lat: f64) -> Vec<ResortLift> {
-    lifts_and_info_of_resort(data, lr, &Frame::at(origin, unit_m, lat)).0.into_iter().map(|(lift, _)| lift).collect()
+    lifts_and_info_of_resort(data, |of| of == Some(lr), &Frame::at(origin, unit_m, lat)).0.into_iter().map(|(lift, _)| lift).collect()
 }
 
 /// As lifts_of_resort, in `frame`'s units, with what the map says of each for a page to show; and the twins drawn
-/// as one of them.
-pub(super) fn lifts_and_info_of_resort(data: &SkiData, lr: &str, frame: &Frame) -> (Vec<(ResortLift, LiftInfo)>, Vec<TwinLift>) {
-    standing(data, frame, Vec::new(), Box::new(|lift: &SkiLift| lift.lr.as_deref() == Some(lr)))
+/// as one of them. The resort's are those whose `lr` it is `of`: a linked area's are several resorts'.
+pub(super) fn lifts_and_info_of_resort(
+    data: &SkiData,
+    of: impl Fn(Option<&str>) -> bool,
+    frame: &Frame,
+) -> (Vec<(ResortLift, LiftInfo)>, Vec<TwinLift>) {
+    standing(data, frame, Vec::new(), Box::new(|lift: &SkiLift| of(lift.lr.as_deref())))
 }
 
 /// The lifts `of_resort`, but not those `taken` nor their twins, each with what the map says of it; and the twins
@@ -538,7 +542,7 @@ mod tests {
         // Asked for by its loop's line, it's found.
         let data = SkiData::merge("", &[Some(&olympiabahn_json([true, false]))]).unwrap();
         let frame = Frame::at(crate::earth::to_mercator(11.2925, 47.1885), 40_075_016.68, 47.1885);
-        let (_, twins) = lifts_and_info_of_resort(&data, "at/a", &frame);
+        let (_, twins) = lifts_and_info_of_resort(&data, |lr| lr == Some("at/a"), &frame);
         assert_eq!((twins.len(), twins[0].drawn_as, twins[0].line.len()), (1, 0, 2));
         // The other way round, all but the first of it is underground; and all of it.
         let most = olympiabahn([false, true]);
@@ -584,7 +588,7 @@ mod tests {
         for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
             let json = format!(r#"{{"v":1,"areas":[],"lifts":[{}]}}"#, order.map(|k| ways[k].clone()).join(","));
             let data = SkiData::merge("", &[Some(&json)]).unwrap();
-            let (lifts, twins) = lifts_and_info_of_resort(&data, "at/a", &frame);
+            let (lifts, twins) = lifts_and_info_of_resort(&data, |lr| lr == Some("at/a"), &frame);
             assert_eq!((lifts.len(), lifts[0].0.id.as_str(), lifts[0].0.items.len()), (1, "way/1", 3), "{order:?}");
             assert_eq!(twins.iter().map(|t| t.drawn_as).collect::<Vec<_>>(), [0, 0], "{order:?}");
         }
