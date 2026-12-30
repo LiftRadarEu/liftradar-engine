@@ -227,6 +227,13 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
   let relabel = false;
   const cleanups: (() => void)[] = [];
 
+  // Between the load's long steps: lets the page draw (its loader) and answer touches, seconds of work on a phone
+  // otherwise going by with it frozen. True when the view was destroyed meanwhile.
+  const paused = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    return destroyed;
+  };
+
   const start = async () => {
     if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) throw new Error('webgpu');
     options.onStatus('tiles');
@@ -287,7 +294,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     });
     cleanups.push(lifts.free);
     const fetched = await townTiles;
-    if (destroyed) return fetched?.free();
+    if (await paused()) return fetched?.free();
     const towns =
       fetched &&
       buildTowns(
@@ -298,6 +305,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         pistes,
       );
     fetched?.free();
+    if (await paused()) return;
     // The villages and roads in the pistes' picture, in its units, under the pistes.
     const inPicture = ([x, z]: [number, number]): [number, number] => [cx + x / groundScale, cy + z / groundScale];
     const under = towns
@@ -331,6 +339,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
     const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
     pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
+    if (await paused()) return;
     const pines = pack
       ? []
       : scatterPines(
@@ -342,6 +351,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
           0,
           open.length ? { pistes: open, centre: [cx, cy], groundScale, pixelM: (2 * halfM) / R.pisteMapPx } : undefined,
         );
+    if (await paused()) return;
     const stage = withLift(
       createSolidPropStage([...pines, ...houses], () => treeM, false, REALISTIC_PROPS),
       withMarks(
@@ -350,6 +360,9 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         liftM,
       ),
     );
+    if (await paused()) return;
+    const look = terrainLook(grid.heights, gridN, halfM, pines);
+    if (await paused()) return;
     // No route: one point, far off, and a run that never starts, so nothing of it is drawn.
     const nowhere = Float32Array.of(1e7, 0, 1e7, 0);
     const scene = await createDayScene(canvas, nowhere, [{ offset: 0, count: 1, start: 1e9 }], stage, 1, 'snow', 'realistic', false, true);
@@ -358,8 +371,10 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       return;
     }
     cleanups.push(scene.destroy);
-    scene.setTerrain(grid.heights, gridN, pisteMap?.image, terrainLook(grid.heights, gridN, halfM, pines), pack ?? undefined);
+    if (await paused()) return;
+    scene.setTerrain(grid.heights, gridN, pisteMap?.image, look, pack ?? undefined);
     scene.setCables(lifts.cables);
+    if (await paused()) return;
 
     // Framed: the outline's points and the lifts' stations, at the land's height there.
     const world = (lon: number, lat: number): [number, number] => {
@@ -404,6 +419,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       canvas.clientHeight || 700,
     );
     const wide: View = { target: [best[0]!, best[1]!, best[2]!], distance: best[3]!, yaw: best[4]!, pitch };
+    if (await paused()) return;
     let wideDistance = wide.distance;
     const fitWide = () => {
       const w = canvas.clientWidth,
@@ -600,12 +616,24 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       const line = shapes.pisteLines[k];
       if (line) snowNames.push({ name, colour: piste.colour, line: line.map((p): [number, number] => [p[0], p[2]]), label });
     });
+    if (await paused()) return;
     // The pistes' and lifts' names written on the snow along them (snowNames.ts).
     const snowText = layOutSnowNames(snowNames);
     scene.setSnowNames(snowText);
     let snow = { ems: [] as number[], fades: [] as number[], kinds: [] as number[] };
     let written = '';
-    options.onStatus('ready');
+    // Ready once the first frame is drawn: till then the canvas is empty while the GPU builds the pipelines, seconds
+    // on a phone, and the page's loader is all there is to see. With no frame to draw (out of sight), at once.
+    let said = false;
+    const ready = (drawn?: Promise<unknown>) => {
+      if (said) return;
+      said = true;
+      const say = () => {
+        if (!destroyed) options.onStatus('ready');
+      };
+      if (drawn) drawn.then(say, say);
+      else say();
+    };
 
     const turn = ((options.turnsPerMinute ?? R.turnsPerMinute) * 2 * Math.PI) / 60;
     const hourAt = () => (REAL.hour >= 0 ? REAL.hour : R.hour) * 3600;
@@ -665,9 +693,12 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       }
       const w = canvas.clientWidth,
         h = canvas.clientHeight;
+      // Not laid out (hidden, or taken off the page): nothing to draw, and no shape to draw it in.
+      if (!w || !h) return ready();
       const at = `${cam.target.join()} ${cam.distance} ${cam.yaw} ${cam.pitch} ${w} ${h}`;
       const moved = at !== pose || Boolean(scene.alpine()?.stats.growing);
-      if (!visible || (!moved && now - drawnAt < 1000 / IDLE_FPS - 2)) return;
+      if (!visible) return ready();
+      if (!moved && now - drawnAt < 1000 / IDLE_FPS - 2) return;
       const since = Math.min((now - drawnAt) / 1000, 0.1);
       if (pack && moved && now - drawnAt < 250) pace(now - drawnAt);
       drawnAt = now;
@@ -726,6 +757,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         now / 1000,
         snow,
       );
+      if (!said) ready(scene.settled());
     };
     frameId = requestAnimationFrame(frame);
   };

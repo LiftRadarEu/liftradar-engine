@@ -5,6 +5,8 @@
 //! the way that reads left to right on the picture and the sizes `shown` gives for the zoom: the smallest at
 //! least MIN_PX on the picture, the next fading in as it shrinks, so at most two at once, crossfading.
 
+use std::collections::HashMap;
+
 use crate::ski::PisteColour;
 
 /// A platform's font's glyphs, white on transparent: `characters` in a grid of `columns`, each in a cell
@@ -122,8 +124,8 @@ pub fn lay_out(names: &[GroundName], atlas: &Atlas) -> Option<Laid> {
     for (t, &em_m) in EMS_M.iter().enumerate().rev() {
         let mut done: Vec<(&str, [f64; 2])> = Vec::new();
         // Where the names written at this size are: points along each, an em apart.
-        let mut taken: Vec<[f64; 2]> = Vec::new();
         let clear = 2.0 * CLEAR_EMS * em_m;
+        let mut taken = Taken::new(clear);
         for &k in &order {
             let name = &names[k];
             // The lines the name is written along, each way it reads: a piste's own; a lift's to the side below the
@@ -151,10 +153,7 @@ pub fn lay_out(names: &[GroundName], atlas: &Atlas) -> Option<Laid> {
                 let n = (long / em_m).ceil().max(1.0) as usize;
                 (0..=n).flat_map(|j| [&path, &path_back].map(|p| p.at(from + long * j as f64 / n as f64))).collect()
             };
-            let free = |from: f64| {
-                path.turn(from, from + long) <= MOST_TURN
-                    && points(from).iter().all(|p| taken.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) >= clear))
-            };
+            let free = |from: f64| path.turn(from, from + long) <= MOST_TURN && points(from).iter().all(|&p| taken.clear_of(p));
             let Some(from) = spots.map(|mid| mid - long / 2.0).find(|&from| free(from)) else { continue };
             let to = from + long;
             let middle = path.at(from + long / 2.0);
@@ -162,7 +161,7 @@ pub fn lay_out(names: &[GroundName], atlas: &Atlas) -> Option<Laid> {
                 continue;
             }
             done.push((name.name, middle));
-            taken.extend(points(from));
+            points(from).into_iter().for_each(|p| taken.add(p));
             went[k] = Some((from + long / 2.0) / path.length);
             written[k] |= 1 << t;
             let (a, b) = (path.at(from), path.at(to));
@@ -334,6 +333,38 @@ fn edt_1d(f: &[f64]) -> Vec<f64> {
     d
 }
 
+/// The points taken by the names written, in squares `clear` metres wide: only those in a point's square and the
+/// eight round it can be closer to it than that. A linked ski area has thousands of names, too many to try each
+/// against every other.
+struct Taken {
+    clear: f64,
+    squares: HashMap<(i64, i64), Vec<[f64; 2]>>,
+}
+
+impl Taken {
+    fn new(clear: f64) -> Taken {
+        Taken { clear, squares: HashMap::new() }
+    }
+
+    fn square(&self, p: [f64; 2]) -> (i64, i64) {
+        ((p[0] / self.clear).floor() as i64, (p[1] / self.clear).floor() as i64)
+    }
+
+    fn add(&mut self, p: [f64; 2]) {
+        self.squares.entry(self.square(p)).or_default().push(p);
+    }
+
+    /// Whether `p` is at least `clear` from every point taken.
+    fn clear_of(&self, p: [f64; 2]) -> bool {
+        let (x, z) = self.square(p);
+        (x - 1..=x + 1)
+            .flat_map(|x| (z - 1..=z + 1).map(move |z| (x, z)))
+            .filter_map(|square| self.squares.get(&square))
+            .flatten()
+            .all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) >= self.clear)
+    }
+}
+
 /// A piste's line on the snow (x, z), by how far along it is on the ground.
 struct Path {
     points: Vec<[f64; 2]>,
@@ -503,6 +534,27 @@ mod tests {
             pistes.iter().sum::<f64>() / pistes.len() as f64
         };
         assert!((middle(EMS_M[0]) - middle(EMS_M[3])).abs() < 1.0, "{} {}", middle(EMS_M[0]), middle(EMS_M[3]));
+    }
+
+    #[test]
+    fn a_point_is_clear_by_its_squares_as_by_every_point() {
+        let clear = 13.5;
+        // Points all over, either side of zero, some just as far apart as `clear`.
+        let points: Vec<[f64; 2]> = (0..600u32)
+            .map(|k| [f64::from(k * 7919 % 401) - 200.0, f64::from(k * 104_729 % 397) - 198.0])
+            .chain([[0.0, 0.0], [clear, 0.0], [0.0, -clear], [-clear, 0.0]])
+            .collect();
+        let mut taken = Taken::new(clear);
+        let mut all: Vec<[f64; 2]> = Vec::new();
+        for (k, &p) in points.iter().enumerate() {
+            let free = all.iter().all(|q| (p[0] - q[0]).hypot(p[1] - q[1]) >= clear);
+            assert_eq!(taken.clear_of(p), free, "{p:?}");
+            if free || k % 3 == 0 {
+                taken.add(p);
+                all.push(p);
+            }
+        }
+        assert!(all.len() > 200 && all.len() < points.len());
     }
 
     #[test]
