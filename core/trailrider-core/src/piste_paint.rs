@@ -46,6 +46,7 @@ const SNOW: u32 = 0xFFF4_F4F4;
 /// A colour is this far from white at most where the status isn't known: the realistic land's shaders bring every
 /// colour back to one depth, but wash the snow with less of one this near white.
 const PALE: f64 = 0.1;
+const PALE_PARK: f64 = 0.125; // a snow park, whose turquoise is lost on the snow at that
 
 // In metres, for pistes drawn as wide as they are.
 const STRIPE_M: f64 = 11.0; // a stripe's width
@@ -62,9 +63,10 @@ fn darker([r, g, b]: [f64; 3], by: f64) -> [f64; 3] {
     [r * by, g * by, b * by]
 }
 
-fn pale(colour: [f64; 3]) -> [f64; 3] {
+/// A colour no further than `limit` from white.
+fn pale(colour: [f64; 3], limit: f64) -> [f64; 3] {
     let away = colour.iter().fold(0.0, |most: f64, c| most.max(1.0 - c));
-    let by = if away > PALE { PALE / away } else { 1.0 };
+    let by = if away > limit { limit / away } else { 1.0 };
     colour.map(|c| 1.0 - (1.0 - c) * by)
 }
 
@@ -116,7 +118,11 @@ pub fn resort_shapes(pistes: &[Piste], picture: &Picture, wide: f64) -> Vec<Shap
         let (fill, edge) = colours(piste);
         match piste.open {
             Some(false) => brush.striped(piste, fill, edge, &closed, &mut out),
-            None if known => brush.plain(piste, pale(fill), pale(edge), &|line| brush.pixels(&brush.curve(line)), &mut out),
+            None if known => {
+                let most = if piste.colour == PisteColour::Park { PALE_PARK } else { PALE };
+                let [fill, edge] = [fill, edge].map(|c| pale(c, most));
+                brush.plain(piste, fill, edge, &|line| brush.pixels(&brush.curve(line)), &mut out)
+            }
             _ => brush.plain(piste, fill, edge, &|line| brush.pixels(&brush.curve(line)), &mut out),
         }
     }
@@ -498,6 +504,21 @@ mod tests {
         assert_eq!(first(None, None).fill, red(), "with no status at all, as before");
         let faint = first(None, Some(true)).fill;
         assert!(faint != red() && faint != SNOW, "{faint:x}");
+    }
+
+    #[test]
+    fn a_park_without_a_status_is_paler_than_an_open_one_but_not_as_pale_as_a_piste() {
+        let fill = |colour, open| {
+            let shapes = resort_shapes(
+                &[Piste { colour, ..square(100.0, 200.0, open) }, line(&[[500.0, 0.0], [500.0, 50.0]], Some(true))],
+                &PICTURE,
+                1.0,
+            );
+            let of = shapes.iter().find(|s| s.area).expect("the area").fill;
+            [of >> 16 & 255, of >> 8 & 255, of & 255].into_iter().min().unwrap_or(0)
+        };
+        let [open, unknown, piste] = [fill(PisteColour::Park, Some(true)), fill(PisteColour::Park, None), fill(PisteColour::Blue, None)];
+        assert!(open < unknown && unknown < piste, "{open} {unknown} {piste}");
     }
 
     #[test]

@@ -170,7 +170,8 @@ export function createTerrainLayer(
       });
       device.queue.writeTexture({ texture: heightTexture }, heightData.buffer as ArrayBuffer, { bytesPerRow: n * 4 }, [n, n]);
       // The highest point, above which the shadows' rays can stop.
-      const top = heightData.reduce((a, b) => Math.max(a, b), -Infinity);
+      let top = -Infinity;
+      for (const h of heightData) if (h > top) top = h; // a reduce over millions takes a phone a fifth of a second
       // Sunlight per spot (1 lit, 0 in a mountain's shadow), at twice the grid resolution.
       const lightSize = alpine ? 1 : 2 * (n - 1);
       const lightMap = device.createTexture({

@@ -39,60 +39,153 @@ pub struct ForestLook {
 /// `size_m` metres a side, with trees standing at `trees` (x, z metres from the square's middle), each making forest of
 /// the ground as far as `reach_m` round it (the realistic map's own reach if none).
 pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[[f64; 2]], reach_m: Option<f64>) -> Vec<u8> {
-    assert_eq!(heights.len(), n * n, "an n x n grid");
-    let step = size_m / (n - 1) as f64;
-    // Height at a place in grid units (column, row), bilinear, each corner clamped to the grid as the
-    // shader clamps it.
-    let at = |fx: f64, fz: f64| {
+    let mut looking = Looking::new(n, size_m, trees, reach_m);
+    looking.rows(heights, n);
+    looking.out
+}
+
+/// `terrain_look` some rows at a time: over a wide resort's fine grid it's seconds of work on a phone, which a web page
+/// does between its frames.
+pub struct Looking {
+    n: usize,
+    step: f64,
+    /// The next row, and the texture so far.
+    row: usize,
+    pub out: Vec<u8>,
+    /// Where the horizon is looked for round a texel, AO_REACH in each direction, then the hollows' four and four.
+    around: Vec<Aside>,
+    here: Aside,
+    // A row's, kept from one to the next: the heights along it, the horizon so far, and what's hidden of the sky.
+    line: Vec<f64>,
+    found: Vec<f64>,
+    best: Vec<f64>,
+    hidden: Vec<f64>,
+}
+
+/// The heights this far off every texel: where between the grid's columns each texel of a row reads.
+struct Aside {
+    /// Grid steps south.
+    dz: f64,
+    /// The column west of the place, clamped to the grid as the shader clamps it, the one east, and the share of that.
+    columns: Vec<(u32, u32, f64)>,
+}
+
+impl Aside {
+    fn new(n: usize, dx: f64, dz: f64) -> Aside {
         let top = n as i64 - 1;
-        let (c, r) = (fx.floor(), fz.floor());
-        let (tx, tz) = (fx - c, fz - r);
-        let h = |cc: i64, rr: i64| f64::from(heights[(rr.clamp(0, top) * (top + 1) + cc.clamp(0, top)) as usize]);
-        let (c, r) = (c as i64, r as i64);
-        let upper = h(c, r) * (1.0 - tx) + h(c + 1, r) * tx;
-        let lower = h(c, r + 1) * (1.0 - tx) + h(c + 1, r + 1) * tx;
-        upper * (1.0 - tz) + lower * tz
-    };
-    let directions: Vec<[f64; 2]> = (0..AO_DIRECTIONS)
-        .map(|i| {
-            let a = (i as f64 + 0.37) * (2.0 * PI / AO_DIRECTIONS as f64);
-            [a.cos(), a.sin()]
-        })
-        .collect();
-    let scale = (n - 1) as f64 / n as f64; // texel centres to grid units
-    let mut out = vec![0u8; n * n * 4];
-    for j in 0..n {
-        for i in 0..n {
-            let (fx, fz) = ((i as f64 + 0.5) * scale, (j as f64 + 0.5) * scale);
-            let h0 = at(fx, fz);
-            let mut occlusion = 0.0;
-            for [dx, dz] in &directions {
-                let mut best: f64 = 0.0;
-                let mut r = 1.0;
-                for _ in 0..AO_REACH {
-                    best = best.max((at(fx + dx * r, fz + dz * r) - h0) / (r * step));
-                    r *= 2.0;
-                }
-                occlusion += best / (1.0 + best * best).sqrt();
-            }
-            let hollow = |k: f64| {
-                let around = (at(fx + k, fz) + at(fx - k, fz) + at(fx, fz + k) + at(fx, fz - k)) * 0.25 - h0;
-                0.5 + around / (k * step) * HOLLOW_GAIN
-            };
-            let o = (j * n + i) * 4;
-            out[o] = unit_byte(1.0 - occlusion / AO_DIRECTIONS as f64);
-            out[o + 1] = unit_byte(hollow(NEAR_STEPS));
-            out[o + 2] = unit_byte(hollow(FAR_STEPS));
+        let columns = (0..n)
+            .map(|i| {
+                let fx = (i as f64 + 0.5) * grid_units(n) + dx;
+                let c = fx.floor();
+                ((c as i64).clamp(0, top) as u32, (c as i64 + 1).clamp(0, top) as u32, fx - c)
+            })
+            .collect();
+        Aside { dz, columns }
+    }
+
+    /// The heights beside each texel of row `j`, bilinear, into `out`; `line` is room to work in.
+    fn read(&self, heights: &[f32], n: usize, j: usize, line: &mut [f64], out: &mut [f64]) {
+        let top = n as i64 - 1;
+        let fz = (j as f64 + 0.5) * grid_units(n) + self.dz;
+        let r = fz.floor();
+        let t = fz - r;
+        let row = |r: i64| &heights[r.clamp(0, top) as usize * n..][..n];
+        for ((to, &a), &b) in line.iter_mut().zip(row(r as i64)).zip(row(r as i64 + 1)) {
+            *to = f64::from(a) * (1.0 - t) + f64::from(b) * t;
+        }
+        for (to, &(west, east, t)) in out.iter_mut().zip(&self.columns) {
+            *to = line[west as usize] * (1.0 - t) + line[east as usize] * t;
         }
     }
-    let forest = {
+}
+
+/// Texel centres to grid units.
+fn grid_units(n: usize) -> f64 {
+    (n - 1) as f64 / n as f64
+}
+
+impl Looking {
+    /// The forest is there from the start; `rows` does the rest. The arguments are `terrain_look`'s.
+    pub fn new(n: usize, size_m: f64, trees: &[[f64; 2]], reach_m: Option<f64>) -> Looking {
+        let mut around = Vec::new();
+        for i in 0..AO_DIRECTIONS {
+            let a = (i as f64 + 0.37) * (2.0 * PI / AO_DIRECTIONS as f64);
+            for k in 0..AO_REACH {
+                let r = f64::from(1u32 << k);
+                around.push(Aside::new(n, a.cos() * r, a.sin() * r));
+            }
+        }
+        for k in [NEAR_STEPS, FAR_STEPS] {
+            around.extend([[k, 0.0], [-k, 0.0], [0.0, k], [0.0, -k]].map(|[dx, dz]| Aside::new(n, dx, dz)));
+        }
         let forest = look().realistic.forest;
-        forest_density(n, size_m, trees, ForestLook { reach_m: reach_m.unwrap_or(forest.reach_m), ..forest })
-    };
-    for (k, density) in forest.iter().enumerate() {
-        out[k * 4 + 3] = unit_byte(*density);
+        let forest = ForestLook { reach_m: reach_m.unwrap_or(forest.reach_m), ..forest };
+        let mut out = vec![0u8; n * n * 4];
+        if !trees.is_empty() {
+            for (texel, density) in out.as_chunks_mut::<4>().0.iter_mut().zip(forest_density(n, size_m, trees, forest)) {
+                texel[3] = unit_byte(density);
+            }
+        }
+        let room = || vec![0.0; n];
+        Looking {
+            n,
+            step: size_m / (n - 1) as f64,
+            row: 0,
+            out,
+            around,
+            here: Aside::new(n, 0.0, 0.0),
+            line: room(),
+            found: room(),
+            best: room(),
+            hidden: room(),
+        }
     }
-    out
+
+    /// Works out the next `count` rows from the heights, the same each time; whether that was the last.
+    pub fn rows(&mut self, heights: &[f32], count: usize) -> bool {
+        let n = self.n;
+        assert_eq!(heights.len(), n * n, "an n x n grid");
+        let mut h0 = vec![0.0; n];
+        let last = (self.row + count).min(n);
+        for j in self.row..last {
+            self.here.read(heights, n, j, &mut self.line, &mut h0);
+            self.hidden.fill(0.0);
+            let (horizon, hollows) = self.around.split_at(AO_DIRECTIONS * AO_REACH);
+            for direction in horizon.chunks(AO_REACH) {
+                self.best.fill(0.0);
+                for (k, aside) in direction.iter().enumerate() {
+                    aside.read(heights, n, j, &mut self.line, &mut self.found);
+                    let away = f64::from(1u32 << k) * self.step;
+                    for ((best, h), h0) in self.best.iter_mut().zip(&self.found).zip(&h0) {
+                        let slope = (h - h0) / away;
+                        if slope > *best {
+                            *best = slope;
+                        }
+                    }
+                }
+                for (hidden, best) in self.hidden.iter_mut().zip(&self.best) {
+                    *hidden += best / (1.0 + best * best).sqrt();
+                }
+            }
+            let texels = self.out[j * n * 4..][..n * 4].as_chunks_mut::<4>().0;
+            for (texel, hidden) in texels.iter_mut().zip(&self.hidden) {
+                texel[0] = unit_byte(1.0 - hidden / AO_DIRECTIONS as f64);
+            }
+            for (c, (four, steps)) in hollows.chunks(4).zip([NEAR_STEPS, FAR_STEPS]).enumerate() {
+                let sum = &mut self.hidden;
+                sum.fill(0.0);
+                for aside in four {
+                    aside.read(heights, n, j, &mut self.line, &mut self.found);
+                    sum.iter_mut().zip(&self.found).for_each(|(sum, h)| *sum += h);
+                }
+                for ((texel, sum), h0) in texels.iter_mut().zip(sum.iter()).zip(&h0) {
+                    texel[1 + c] = unit_byte(0.5 + (sum * 0.25 - h0) / (steps * self.step) * HOLLOW_GAIN);
+                }
+            }
+        }
+        self.row = last;
+        last == n
+    }
 }
 
 /// The forest's density per texel, 0 to 1.
@@ -237,6 +330,15 @@ mod tests {
         let top = texel(&terrain_look(&ridge, N, 640.0, &[], None), 16, 16);
         assert_eq!(top[0], 255, "a ridge sees the whole sky");
         assert!(top[1] < 128 && top[2] < 128, "a ridge is not hollow: {top:?}");
+    }
+
+    #[test]
+    fn a_few_rows_at_a_time_come_to_the_same() {
+        let land: Vec<f32> = (0..N * N).map(|k| ((k * 7919) % 613) as f32).collect();
+        let trees = [[30.0, -50.0]];
+        let mut looking = Looking::new(N, 640.0, &trees, None);
+        while !looking.rows(&land, 5) {}
+        assert!(looking.out == terrain_look(&land, N, 640.0, &trees, None));
     }
 
     #[test]

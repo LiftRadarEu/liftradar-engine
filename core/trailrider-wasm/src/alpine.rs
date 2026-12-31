@@ -3,7 +3,7 @@
 
 use crate::boundary::to_json;
 use trailrider_core::alpine::forest::{self, Kept, Painted};
-use trailrider_core::alpine::pack::{self, normal_levels};
+use trailrider_core::alpine::pack::{self, Slopes};
 use trailrider_core::alpine::{Quality, day, view};
 use trailrider_core::forest_map::ForestMap;
 use trailrider_core::look::look;
@@ -75,7 +75,7 @@ impl AlpinePack {
     /// The land, once every file is in.
     pub fn land(mut self) -> Result<AlpineLand, JsError> {
         let land = self.pack.land().ok_or_else(|| JsError::new("a file of the pack is missing"))?;
-        Ok(AlpineLand { view: view::LandView::new(&land), land, forest: None })
+        Ok(AlpineLand { view: view::LandView::new(&land), land, slopes: None, forest: None })
     }
 }
 
@@ -84,6 +84,7 @@ impl AlpinePack {
 pub struct AlpineLand {
     land: pack::AlpineLand,
     view: view::LandView,
+    slopes: Option<Slopes>,
     forest: Option<forest::Forest>,
 }
 
@@ -96,9 +97,14 @@ pub struct AlpineNormals {
     pub data: Vec<i8>,
 }
 
-fn normals_of(square: &pack::Square, half: f64) -> AlpineNormals {
-    let levels = normal_levels(square, half);
-    AlpineNormals { sizes: levels.iter().map(|l| l.n as u32).collect(), data: levels.into_iter().flat_map(|l| l.data).collect() }
+/// The square's slopes, the rest of them if `begun`.
+fn normals_of(square: &pack::Square, half: f64, begun: Option<Slopes>) -> AlpineNormals {
+    let mut slopes = begun.unwrap_or_else(|| Slopes::new(square.n, half));
+    slopes.rows(square, usize::MAX);
+    AlpineNormals {
+        sizes: slopes.levels.iter().map(|l| l.n as u32).collect(),
+        data: slopes.levels.iter().map(|l| l.data.as_slice()).collect::<Vec<_>>().concat(),
+    }
 }
 
 /// What a camera sees of the land and its forest (alpine::view::Seen).
@@ -128,7 +134,7 @@ impl AlpineLand {
             return Err(JsError::new("n by n heights"));
         }
         let land = day::land(heights, n, half_m, px_m, quality(name)?, forest.and_then(ForestMap::from_bytes).as_ref());
-        Ok(AlpineLand { view: view::LandView::new(&land), land, forest: None })
+        Ok(AlpineLand { view: view::LandView::new(&land), land, slopes: None, forest: None })
     }
 
     /// Grows a day's forest, clear of its runs (`points`, 4 floats each), its lifts (`paths`, x, y, z each) and what's
@@ -175,8 +181,15 @@ impl AlpineLand {
     }
 
     /// Of the heights as loaded, which may be finer than `heights`.
-    pub fn normals(&self) -> AlpineNormals {
-        normals_of(&self.land.fine, self.land.half_m)
+    pub fn normals(&mut self) -> AlpineNormals {
+        normals_of(&self.land.fine, self.land.half_m, self.slopes.take())
+    }
+
+    /// Works out `count` rows of `normals` ahead, for a page to draw between them; whether they're all done.
+    #[wasm_bindgen(js_name = normalRows)]
+    pub fn normal_rows(&mut self, count: usize) -> bool {
+        let slopes = self.slopes.get_or_insert_with(|| Slopes::new(self.land.fine.n, self.land.half_m));
+        slopes.rows(&self.land.fine, count)
     }
 
     #[wasm_bindgen(getter, js_name = coverN)]
@@ -214,7 +227,7 @@ impl AlpineLand {
 
     #[wasm_bindgen(js_name = farNormals)]
     pub fn far_normals(&self) -> Option<AlpineNormals> {
-        self.land.round.as_ref().map(|r| normals_of(&r.heights, r.half_m))
+        self.land.round.as_ref().map(|r| normals_of(&r.heights, r.half_m, None))
     }
 
     #[wasm_bindgen(getter, js_name = farCoverN)]

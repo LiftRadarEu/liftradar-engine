@@ -5,6 +5,7 @@ use super::{Quality, Tier};
 use crate::math::js_round;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// Where liftradar keeps the packs.
@@ -291,38 +292,75 @@ pub struct Normals {
 }
 
 /// The slopes of a square `half` metres each way, and each half-size level after them, down to one point.
-pub fn normal_levels(Square { n, heights }: &Square, half: f64) -> Vec<Normals> {
-    let n = *n;
-    let step = (2.0 * half) / (n as f64 - 1.0);
-    let mut data = vec![0i8; n * n * 2];
-    for r in 0..n {
-        let (up, down) = (r.saturating_sub(1) * n, (r + 1).min(n - 1) * n);
-        for c in 0..n {
-            let (left, right) = (c.saturating_sub(1), (c + 1).min(n - 1));
-            let h = |i: usize| f64::from(heights[i]);
-            let x = h(r * n + left) - h(r * n + right);
-            let z = h(up + c) - h(down + c);
-            let k = 127.0 / (x * x + z * z + 4.0 * step * step).sqrt();
-            data[(r * n + c) * 2] = js_round(x * k) as i8;
-            data[(r * n + c) * 2 + 1] = js_round(z * k) as i8;
-        }
+pub fn normal_levels(square: &Square, half: f64) -> Vec<Normals> {
+    let mut slopes = Slopes::new(square.n, half);
+    slopes.rows(square, usize::MAX);
+    slopes.levels
+}
+
+/// `normal_levels` some rows at a time, for a web page to draw between them.
+pub struct Slopes {
+    half: f64,
+    /// The levels so far, the last one's first `row` rows done.
+    pub levels: Vec<Normals>,
+    row: usize,
+}
+
+impl Slopes {
+    pub fn new(n: usize, half: f64) -> Slopes {
+        Slopes { half, levels: vec![Normals { n, data: vec![0; n * n * 2] }], row: 0 }
     }
-    let mut levels = vec![Normals { n, data }];
-    while let Some(from) = levels.last().filter(|l| l.n > 1) {
-        let m = from.n >> 1;
-        let mut data = vec![0i8; m * m * 2];
-        for r in 0..m {
-            for c in 0..m {
-                for k in 0..2 {
-                    let i = (r * 2 * from.n + c * 2) * 2 + k;
-                    let sum: i32 = [i, i + 2, i + from.n * 2, i + from.n * 2 + 2].iter().map(|&j| i32::from(from.data[j])).sum();
-                    data[(r * m + c) * 2 + k] = (sum >> 2) as i8;
+
+    /// The next `count` rows, of the same square each time; whether those were the last.
+    pub fn rows(&mut self, square: &Square, count: usize) -> bool {
+        let mut left = count;
+        while left > 0 {
+            let (level, before) = self.levels.split_last_mut().expect("the first level is there from the start");
+            let rows = self.row..level.n.min(self.row.saturating_add(left));
+            let out = &mut level.data[rows.start * level.n * 2..rows.end * level.n * 2];
+            match before.last() {
+                None => slope_rows(square, self.half, rows.clone(), out),
+                Some(finer) => halved_rows(finer, level.n, rows.clone(), out),
+            }
+            left -= rows.len();
+            self.row = rows.end;
+            if self.row == level.n {
+                let half = level.n >> 1;
+                if half == 0 {
+                    return true;
                 }
+                self.levels.push(Normals { n: half, data: vec![0; half * half * 2] });
+                self.row = 0;
             }
         }
-        levels.push(Normals { n: m, data });
+        false
     }
-    levels
+}
+
+fn slope_rows(Square { n, heights }: &Square, half: f64, rows: Range<usize>, out: &mut [i8]) {
+    let n = *n;
+    let step = (2.0 * half) / (n as f64 - 1.0);
+    let row = |r: usize| &heights[r * n..][..n];
+    for (r, out) in rows.zip(out.chunks_exact_mut(n * 2)) {
+        let (here, up, down) = (row(r), row(r.saturating_sub(1)), row((r + 1).min(n - 1)));
+        for (c, out) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let x = f64::from(here[c.saturating_sub(1)]) - f64::from(here[(c + 1).min(n - 1)]);
+            let z = f64::from(up[c]) - f64::from(down[c]);
+            let k = 127.0 / (x * x + z * z + 4.0 * step * step).sqrt();
+            *out = [js_round(x * k) as i8, js_round(z * k) as i8];
+        }
+    }
+}
+
+/// Rows of the level `m` points a side after `from`, each point the mean of four.
+fn halved_rows(from: &Normals, m: usize, rows: Range<usize>, out: &mut [i8]) {
+    for (r, out) in rows.zip(out.chunks_exact_mut(m * 2)) {
+        for (k, to) in out.iter_mut().enumerate() {
+            let i = (r * 2 * from.n + (k >> 1) * 2) * 2 + (k & 1);
+            let sum: i32 = [i, i + 2, i + from.n * 2, i + from.n * 2 + 2].iter().map(|&j| i32::from(from.data[j])).sum();
+            *to = (sum >> 2) as i8;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -344,6 +382,16 @@ pub(crate) mod tests {
             (out[i], out[n * n + i]) = (low, high);
         }
         out
+    }
+
+    #[test]
+    fn slopes_a_few_rows_at_a_time_come_to_the_same() {
+        let n = 21;
+        let square = Square { n, heights: (0..n * n).map(|k| ((k * 7919) % 613) as f32).collect() };
+        let mut slopes = Slopes::new(n, 200.0);
+        while !slopes.rows(&square, 4) {}
+        assert_eq!(slopes.levels, normal_levels(&square, 200.0));
+        assert_eq!(slopes.levels.iter().map(|l| l.n).collect::<Vec<_>>(), [21, 10, 5, 2, 1]);
     }
 
     #[test]
