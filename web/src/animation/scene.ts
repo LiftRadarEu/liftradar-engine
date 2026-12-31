@@ -199,6 +199,7 @@ export async function createDayScene(
   const grooveBind = bindGroup(device, grooveLayout, GROOVE_LAYOUT, { groove: { buffer: grooveBuffer }, points: pointView, runs: runView });
   const trackView = (root.unwrap(tracks.texture as never) as unknown as GPUTexture).createView();
   let tracksClear = false;
+  let plain = false;
   const maxCount = Math.max(...runs.map((r) => r.count));
 
   return {
@@ -209,6 +210,12 @@ export async function createDayScene(
     /** The last frame drawn, as RGBA, when the scene was made to keep its pixels. */
     pixels: targets.pixels,
     setTerrain: terrain.set,
+    /** Another picture on the land (the pistes', painted anew), of the same size. */
+    setPicture: terrain.setPicture,
+    /** Whether the stations show their lifts' status, at first they do. Only for a `lean` scene. */
+    showStatus(shown: boolean) {
+      plain = !shown;
+    },
     /** The alpine map's layer, when it draws the land (setTerrain's `wide`). */
     alpine: () => terrain.alpine,
     setCables,
@@ -279,6 +286,7 @@ export async function createDayScene(
                 seen: frustum(Array.from(value.viewProj as unknown as ArrayLike<number>)),
                 eye: [land.eye.x, land.eye.y, land.eye.z] as const,
                 pxPerM: value.viewPx.y / (2 * Math.tan(FOVY / 2)),
+                plain,
               },
             }
           : {}),

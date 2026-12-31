@@ -733,6 +733,8 @@ pub struct Lifts {
     cables: Vec<Cable>,
     /// Real seconds the chairs have been placed for (place_chairs' dt), for the lifts in preparation's to and fro.
     clock: f64,
+    /// Every lift runs as if nothing said it doesn't (show_status).
+    status_hidden: bool,
     /// The phone on a lift (set_you).
     you: Option<YouRide>,
     /// Every station, middle ones first.
@@ -860,6 +862,7 @@ impl Lifts {
             chairs,
             cables,
             clock: 0.0,
+            status_hidden: false,
             you: None,
             stations,
             pylons,
@@ -948,7 +951,8 @@ impl Lifts {
     /// on one of its chairs: you can't overtake chairs on your own cable.
     fn move_cable(&mut self, index: usize, dt: f64, riders: &[(RiderAt, usize)], watched: usize) {
         let Lift { length, chair_gap, .. } = self.lifts[index];
-        let idle = self.lifts[index].idle_speed_at(&self.sizes, index, self.clock);
+        let lift = &self.lifts[index];
+        let idle = if self.status_hidden { lift.speed * self.sizes.idle_rate } else { lift.idle_speed_at(&self.sizes, index, self.clock) };
         let cable = &mut self.cables[index];
         let on: Vec<&(RiderAt, usize)> = riders.iter().filter(|(r, _)| r.lift == Some(index)).collect();
         let rider = on.iter().find(|(_, person)| *person == watched).or(on.first());
@@ -970,6 +974,11 @@ impl Lifts {
             cable.velocity += (idle - cable.velocity) * (1.0 - (-dt / QUICK_LIFT_RELEASE_S).exp());
             cable.run += cable.velocity * dt;
         }
+    }
+
+    /// Whether the lifts move in their status, at first they do: hidden, closed ones and those in preparation run as the others.
+    pub fn show_status(&mut self, shown: bool) {
+        self.status_hidden = !shown;
     }
 
     /// The chairs at replay time t, `dt` real seconds after the last frame. They are all empty, except

@@ -70,6 +70,8 @@ export interface ResortViewOptions {
    * lift of theirs is closed whatever its details file says, red and standing still.
    */
   closed?: string[];
+  /** Whether the lifts and pistes are shown in their status at first (setStatus changes it): they are when unset. */
+  status?: boolean;
   /** Seen from this high, in radians above the ground. */
   pitch?: number;
   /** The camera this many times as far as the whole resort needs: below 1 closer in. */
@@ -138,6 +140,8 @@ export interface ResortView {
   unpick(): void;
   /** Which names are written over the land, told to onLabels at the next frame. */
   setLabels(layers: LabelLayers): void;
+  /** Whether the lifts and pistes are shown in their status, the camera staying where it is. */
+  setStatus(shown: boolean): void;
   /** The sun as at this local hour (11.5: half past eleven) today, from the next frame. */
   setHour(hour: number): void;
   destroy(): void;
@@ -219,12 +223,13 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
   let destroyed = false;
   // The camera's goal while it glides (zoom, faceNorth), till it's there or you take it.
   let glide: { distance: number; yaw: number } | null = null;
-  let steer: { zoom(by: number): void; north(): void; unpick(): void } | null = null;
+  let steer: { zoom(by: number): void; north(): void; unpick(): void; status(): void } | null = null;
   let frameId = 0;
   let treeM = options.treeM ?? LOOK.resort.treeM;
   let layers = options.labels ?? PLACES_ONLY;
   // The layers changed: the names written again, though the camera hasn't moved.
   let relabel = false;
+  let statusShown = options.status ?? true;
   const cleanups: (() => void)[] = [];
 
   // Between the load's long steps: lets the page draw (its loader) and answer touches, seconds of work on a phone
@@ -326,7 +331,13 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // A linked area is several times a resort's size: its pistes wider by as much, so they show from where it's all seen.
     const pisteScale = options.area ? Math.min(AREA_WIDEST, Math.max(1, halfM / AREA_WIDE_FROM_M)) : 1;
     const pisteMapPx = pack?.tier.pistePx ?? R.pisteMapPx;
-    const pisteMap = paintResortPistes(open, cx, cy, half, groundScale, pisteMapPx, under, pisteScale);
+    const paintPistesNow = () => {
+      const painted = statusShown ? open : open.map(({ open: _, ...piste }) => piste);
+      return paintResortPistes(painted, cx, cy, half, groundScale, pisteMapPx, under, pisteScale);
+    };
+    const pisteMap = paintPistesNow();
+    // What the picture and the scene show now, for a change made while it loads.
+    let drawnStatus = statusShown;
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
     const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
     pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
@@ -365,6 +376,8 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     if (await paused()) return;
     scene.setTerrain(grid.heights, gridN, pisteMap?.image, look, pack ?? undefined);
     scene.setCables(lifts.cables);
+    scene.showStatus(statusShown);
+    lifts.showStatus(statusShown);
     if (await paused()) return;
 
     // Framed: the outline's points and the lifts' stations, at the land's height there.
@@ -515,6 +528,12 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       shown = on ?? { x: Number.NaN, y: Number.NaN };
       options.onPickMove(on);
     };
+    // A lift or piste as it's picked: without its status while that's hidden.
+    const asShown = <T extends { open?: boolean; preparation?: boolean }>(of: T): T => {
+      if (statusShown) return of;
+      const { open: _, preparation: __, ...rest } = of;
+      return rest as T;
+    };
     let down: { x: number; y: number } | null = null;
     canvas.addEventListener('pointerdown', (e) => {
       down = e.button === 0 ? { x: e.offsetX, y: e.offsetY } : null;
@@ -532,12 +551,12 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       mark(hit, run);
       if (!hit) options.onPick(null);
       else if (hit.kind === 'lift')
-        options.onPick({ kind: 'lift', lift: resortLifts[hit.index]!, info: resort.liftInfo[hit.index]!, x, y });
+        options.onPick({ kind: 'lift', lift: asShown(resortLifts[hit.index]!), info: resort.liftInfo[hit.index]!, x, y });
       else {
         // Its length: the longest way down through what's marked, its own when that has no line.
         const info = resort.pisteInfo[hit.index]!;
         const lengthM = run?.downM ?? info.lengthM;
-        const { colour, open } = pistes[hit.index]!;
+        const { colour, open } = asShown(pistes[hit.index]!);
         options.onPick({
           kind: 'piste',
           colour,
@@ -561,12 +580,23 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         anchor = null;
         mark(null);
       },
+      status() {
+        if (drawnStatus === statusShown) return;
+        drawnStatus = statusShown;
+        scene.showStatus(statusShown);
+        lifts.showStatus(statusShown);
+        // The status is only of what's painted: nothing to paint anew where there are no pistes.
+        const picture = open.length ? paintPistesNow() : null;
+        if (picture) scene.setPicture(picture.image);
+      },
       north() {
         touched = true;
         // The nearest way round to a whole turn.
         glide = { distance: (glide ?? cam).distance, yaw: Math.round(cam.yaw / (2 * Math.PI)) * 2 * Math.PI };
       },
     };
+    // Changed while it loaded.
+    steer.status();
     let turned = Number.POSITIVE_INFINITY; // the turn last said: none yet, so the first frame says it
     // The day there: the first and last quarter hour with the sun a little over the horizon.
     const up = (hour: number) => sunPosition(meta.date, lat, lng, hour * 3600, meta.utc_offset_s / 3600).elevation > DAYLIGHT_RAD;
@@ -779,6 +809,10 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     setLabels(next) {
       layers = next;
       relabel = true;
+    },
+    setStatus(shown) {
+      statusShown = shown;
+      steer?.status();
     },
     setHour(hour) {
       REAL.hour = hour;

@@ -117,6 +117,8 @@ export function buildLifts(
     marks,
     openPistes,
     placeChairs,
+    /** Whether the lifts move in their status; hidden, closed ones and those in preparation run as the others. */
+    showStatus: (shown: boolean) => lifts.showStatus(shown),
     riderAt,
     riderPlace,
     handle: lifts,

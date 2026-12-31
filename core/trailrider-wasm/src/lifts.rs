@@ -102,6 +102,12 @@ impl Lifts {
         self.lifts.paths().into_iter().flatten().collect()
     }
 
+    /// Whether the lifts move in their status (LiftScene::show_status).
+    #[wasm_bindgen(js_name = showStatus)]
+    pub fn show_status(&mut self, shown: bool) {
+        self.lifts.show_status(shown);
+    }
+
     /// The chairs at replay time t: `x, y, z, yaw, pitch, occupied, kind (0 chair, 1 gondola, 2 T-bar), stretch (NaN for none)` each.
     #[wasm_bindgen(js_name = placeChairs)]
     pub fn place_chairs(&mut self, t: f64, watched: usize, sway_time: f64, skied: bool, dt: f64) -> Vec<f64> {

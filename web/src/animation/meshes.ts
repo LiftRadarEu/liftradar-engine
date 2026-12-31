@@ -50,7 +50,7 @@ export function createMeshLayer(
   };
   const kept = new Float32Array(data.length);
   /** Puts the instances worth drawing in the buffer, those to draw whole first; how many of each. */
-  const sort = ({ seen, eye, pxPerM }: Cull, u: number): [number, number] => {
+  const sort = ({ seen, eye, pxPerM, plain }: Cull, u: number): [number, number] => {
     let [whole, small] = [0, 0];
     for (let k = 0; k < count; k++) {
       const i = k * FLOATS;
@@ -58,6 +58,7 @@ export function createMeshLayer(
       const row = data.subarray(i, i + FLOATS);
       // A status ball keeps its size on the screen (models.wgsl).
       if (row[7]! > 9.5) {
+        if (plain) continue;
         kept.set(row, whole++ * FLOATS);
         continue;
       }
@@ -66,8 +67,9 @@ export function createMeshLayer(
       const px = (r * pxPerM) / Math.max(1, Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]));
       if (px < LEAST_PX) continue;
       // The simpler ones from the end back.
-      if (px < SIMPLE_PX) kept.set(row, kept.length - ++small * FLOATS);
-      else kept.set(row, whole++ * FLOATS);
+      const to = px < SIMPLE_PX ? kept.length - ++small * FLOATS : whole++ * FLOATS;
+      kept.set(row, to);
+      if (plain) kept[to + 7] = 0;
     }
     return [whole, small];
   };

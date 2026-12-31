@@ -32,6 +32,8 @@ export interface MountOptions {
    * standing still, as in the apps. Unset: each lift as its details file says.
    */
   closed?: string[];
+  /** Whether the lifts and pistes are shown in their status at first (setStatus changes it): they are when unset. */
+  status?: boolean;
   /** Fetching the ski tiles, then the elevation tiles, then drawn; or why it couldn't be. */
   onStatus?(status: ResortStatus): void;
   /**
@@ -140,6 +142,11 @@ export interface MountedResort {
   unpick(): void;
   /** Which names are written over the land: onLabels is told the new ones at the next frame. */
   setLabels(layers: LabelLayers): void;
+  /**
+   * Whether the lifts and pistes are shown in their status (`details`, `closed`), from the next frame and with the camera
+   * where it is. Hidden: no balls, every lift running, every piste filled, and picks without `open` and `preparation`.
+   */
+  setStatus(shown: boolean): void;
   /** The sun as at this local hour today (11.5: half past eleven), from the next frame: shadows and light move with it. */
   setHour(hour: number): void;
   /** Stops drawing and frees the GPU. The canvas can't be drawn on again: give a new one. */
