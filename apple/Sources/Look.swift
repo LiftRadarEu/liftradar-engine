@@ -151,7 +151,7 @@ enum Look {
         static let red: Color = Color(hex: 0xFFC7C2)
         static let black: Color = Color(hex: 0xA9ADBA)
         static let orange: Color = Color(hex: 0xFFD9A8)
-        static let park: Color = Color(hex: 0xB0EEF0)
+        static let park: Color = Color(hex: 0x84CBD1)
         static let edge: Double = 0.9
         static let sharedEdge: Double = 0.9
     }

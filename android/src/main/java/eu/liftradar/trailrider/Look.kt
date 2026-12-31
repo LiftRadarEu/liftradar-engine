@@ -153,7 +153,7 @@ object Look {
         val red = Color(0xFFFFC7C2)
         val black = Color(0xFFA9ADBA)
         val orange = Color(0xFFFFD9A8)
-        val park = Color(0xFFB0EEF0)
+        val park = Color(0xFF84CBD1)
         const val edge = 0.9
         const val sharedEdge = 0.9
     }
