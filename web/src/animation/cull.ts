@@ -17,7 +17,8 @@ export function frustum(m: ArrayLike<number>) {
 }
 
 /** The camera, for the layers to leave out what it doesn't see. `pxPerM`: CSS pixels a metre takes at one metre's distance. */
-export type Cull = { seen: ReturnType<typeof frustum>; eye: Vec3; pxPerM: number };
+/** `plain`: no lift's status is shown, on its stations' roofs or by the balls over them. */
+export type Cull = { seen: ReturnType<typeof frustum>; eye: Vec3; pxPerM: number; plain?: boolean };
 
 /** How far a mesh reaches from its origin. */
 export function reachOf({ data }: Mesh) {

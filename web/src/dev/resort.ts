@@ -131,12 +131,17 @@ const LAYERS: [keyof LabelLayers, string][] = [
 menu.innerHTML = LAYERS.map(
   ([key, label]) => `<label>${label}<input type="checkbox" data-layer="${key}"${layers[key] ? ' checked' : ''}></label>`,
 ).join('');
+menu.insertAdjacentHTML(
+  'beforeend',
+  `<label>Aktualny stan<input type="checkbox" id="shown"${q.get('shown') === '0' ? '' : ' checked'}></label>`,
+);
 button.addEventListener('click', () => {
   menu.hidden = !menu.hidden;
   button.setAttribute('aria-expanded', String(!menu.hidden));
 });
 menu.addEventListener('change', (e) => {
   const input = e.target as HTMLInputElement;
+  if (input.id === 'shown') return view?.setStatus(input.checked);
   layers[input.dataset.layer as keyof LabelLayers] = input.checked;
   view?.setLabels({ ...layers });
   const next = new URLSearchParams(location.search);
@@ -173,6 +178,7 @@ const show = async () => {
       status.textContent = JSON.stringify(info, null, 1);
     },
     ...(file ? { details: [file] } : {}),
+    status: menu.querySelector<HTMLInputElement>('#shown')!.checked,
     liftM: values.lift,
     treeM: values.tree,
     pylonM: values.pylon,

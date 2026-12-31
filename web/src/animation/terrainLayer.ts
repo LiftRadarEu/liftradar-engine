@@ -146,8 +146,11 @@ export function createTerrainLayer(
   let draw: ((value: d.Infer<typeof TerrainParams>, color: GPUTextureView, depth: GPUTextureView) => void) | null = null;
   let heights: GPUTextureView | null = null;
   let alpine: AlpineLayer | null = null;
+  let paint: ((picture: ImageData) => void) | null = null;
 
   return {
+    /** Another picture on the land, of the size of the one `set` had; before `set`, or where it had none, nothing. */
+    setPicture: (picture: ImageData) => paint?.(picture),
     /** The picked piste's mask, PICKED_PX square over the terrain square (pistes.ts paintPicked); null for none. */
     setPicked(mask: ImageData | null) {
       if (mask) pickedTexture.write(mask.data.buffer as ArrayBuffer);
@@ -180,6 +183,11 @@ export function createTerrainLayer(
         .$usage('sampled', 'render');
       // No picture: plain white, which leaves the snow as it is.
       mapTexture.write((picture?.data ?? new Uint8ClampedArray([255, 255, 255, 255])).buffer as ArrayBuffer);
+      paint = picture
+        ? (next) => {
+            if (next.width === picture.width && next.height === picture.height) mapTexture.write(next.data.buffer as ArrayBuffer);
+          }
+        : null;
       // No texture: open, level land with no forest.
       const lookTexture = root.createTexture({ size: look ? [n, n] : [1, 1], format: LIGHT_FORMAT }).$usage('sampled');
       lookTexture.write((look ?? new Uint8Array([255, 128, 128, 0])).buffer as ArrayBuffer);
