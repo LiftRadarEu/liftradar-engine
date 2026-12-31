@@ -11,6 +11,12 @@ import type { LiftType, Mark, Pylon, Stage, Station, Vec3 } from './stage.ts';
 
 const KINDS: LiftType[] = ['chair', 'gondola', 'tbar', 'platter', 'jbar', 'ropetow', 'carpet', 'tram', 'funicular']; // the core's numbers
 
+/** The ball over a station in its lift's status: its foot over the station's, its radius, metres, and the metres a pixel closer than which it shrinks away. */
+export function statusBall(kind: LiftType) {
+  const [riseM, radiusM, fromM] = core.statusBall(KINDS.indexOf(kind));
+  return { riseM: riseM!, radiusM: radiusM!, fromM: fromM! };
+}
+
 /**
  * How the lifts are rigged where it isn't a day's (the core's LiftStyle): a resort on its own, its
  * cables `followGround` from pylon to pylon `pylonM` metres apart, chairs at `idleRate` times their speed;

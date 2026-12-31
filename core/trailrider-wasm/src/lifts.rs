@@ -2,9 +2,17 @@
 
 use crate::boundary::{day_of, from_json, grid_of, place_out, to_json};
 use serde::{Deserialize, Serialize};
-use trailrider_core::lift_scene::{LiftStyle, Mark, Pylon, Station};
-use trailrider_core::ski::Piste;
+use trailrider_core::lift_scene::{LiftStyle, Mark, Pylon, Station, StatusBall, status_ball};
+use trailrider_core::ski::{LiftKind, Piste};
 use wasm_bindgen::prelude::*;
+
+/// The status ball over a station of a lift of this kind (its number: LiftKind): how far its foot is over the
+/// station's, its radius, metres, and the metres a pixel closer than which it shrinks away (lift_scene::status_ball).
+#[wasm_bindgen(js_name = statusBall)]
+pub fn status_ball_of(kind: usize) -> Vec<f64> {
+    let StatusBall { rise_m, radius_m, from_m } = status_ball(LiftKind::ALL[kind]);
+    vec![rise_m, radius_m, from_m]
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
