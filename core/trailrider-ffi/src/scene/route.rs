@@ -50,7 +50,8 @@ pub enum RouteHardest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct RouteOptions {
     pub hardest: RouteHardest,
-    /// Leaves out the lifts the details files say are closed.
+    /// Leaves out the lifts and pistes the details files say are closed; those in preparation it takes, and a
+    /// closed resort's pistes, still the way down.
     pub avoid_closed: bool,
 }
 
@@ -206,6 +207,7 @@ impl ResortFrame {
                     }
                 })
                 .collect();
+            let closed = ski::closed_pistes(&self.piste_shapes);
             let (ways, pistes): (Vec<NetWay>, Vec<usize>) = self
                 .piste_lines
                 .iter()
@@ -216,7 +218,16 @@ impl ResortFrame {
                     if *colour == PisteColour::Park {
                         return None; // jumps and rails are no way anywhere
                     }
-                    Some((NetWay { line: line.clone(), colour: *colour, name: info.name.clone(), reference: info.reference.clone() }, k))
+                    Some((
+                        NetWay {
+                            line: line.clone(),
+                            colour: *colour,
+                            name: info.name.clone(),
+                            reference: info.reference.clone(),
+                            closed: closed[k],
+                        },
+                        k,
+                    ))
                 })
                 .unzip();
             (Network::build(lifts, ways), pistes)

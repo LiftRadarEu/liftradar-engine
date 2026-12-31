@@ -64,7 +64,17 @@ pub(super) fn pistes_of(day: &Day, runs: &[SkiRun]) -> Vec<Piste> {
         if let Some(poly) = run.poly.as_ref().filter(|p| !p.is_empty()) {
             let areas: Vec<Vec<Point2>> = poly.iter().map(|ring| to_local(ring)).collect();
             if areas.iter().any(|ring| near(ring)) {
-                out.push(Piste { colour, line: None, areas: Some(areas), also, tunnel: None, open: None, item: None, resort: None });
+                out.push(Piste {
+                    colour,
+                    line: None,
+                    areas: Some(areas),
+                    also,
+                    tunnel: None,
+                    open: None,
+                    shut: false,
+                    item: None,
+                    resort: None,
+                });
             }
         } else if let Some(c) = run.c.as_ref().filter(|c| c.len() >= 2) {
             let line = to_local(c);
@@ -76,6 +86,7 @@ pub(super) fn pistes_of(day: &Day, runs: &[SkiRun]) -> Vec<Piste> {
                     also,
                     tunnel: tunnel_of(run),
                     open: None,
+                    shut: false,
                     item: None,
                     resort: None,
                 });
@@ -111,6 +122,7 @@ pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], of: impl Fn(Optio
                     also,
                     tunnel: None,
                     open: None,
+                    shut: false,
                     item,
                     resort,
                 },
@@ -119,7 +131,7 @@ pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], of: impl Fn(Optio
         } else if let Some(c) = run.c.as_ref().filter(|c| c.len() >= 2) {
             let length: f64 = c.windows(2).map(|w| metres_apart(w[0], w[1])).sum();
             out.push((
-                Piste { colour, line: Some(to_local(c)), areas: None, also, tunnel: tunnel_of(run), open: None, item, resort },
+                Piste { colour, line: Some(to_local(c)), areas: None, also, tunnel: tunnel_of(run), open: None, shut: false, item, resort },
                 info(Some(crate::math::js_round(length))),
             ));
         }

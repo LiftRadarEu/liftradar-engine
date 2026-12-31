@@ -454,6 +454,7 @@ mod tests {
             also: None,
             tunnel: None,
             open,
+            shut: false,
             item: None,
             resort: None,
         }

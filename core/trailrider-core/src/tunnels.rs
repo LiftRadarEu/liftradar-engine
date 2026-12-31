@@ -159,6 +159,7 @@ mod tests {
             also: None,
             tunnel,
             open: None,
+            shut: false,
             item: None,
             resort: None,
         }
