@@ -483,13 +483,13 @@ impl ResortFrame {
     /// What the map says of lift `k`, as a tap on it gives it.
     fn lift_picked(&self, k: usize) -> Picked {
         let (facts, info) = &self.lifts[k];
-        Picked { open: self.lift_open[k], ..Self::lift_card(k, facts, info) }
+        Picked { open: self.lift_open[k], preparation: self.lift_preparation[k], ..Self::lift_card(k, facts, info) }
     }
 
     /// What the map says of twin `t` (`twins`), drawn as its lift: picked, that one is marked.
     fn twin_picked(&self, t: usize) -> Picked {
         let (k, facts, info) = &self.twins[t];
-        Picked { open: self.lift_open[*k], ..Self::lift_card(*k, facts, info) }
+        Picked { open: self.lift_open[*k], preparation: self.lift_preparation[*k], ..Self::lift_card(*k, facts, info) }
     }
 
     fn lift_card(k: usize, facts: &LiftFacts, info: &LiftInfo) -> Picked {
@@ -508,6 +508,7 @@ impl ResortFrame {
             rise_m: info.rise_m,
             duration_s: info.duration_s,
             open: None,
+            preparation: false,
         }
     }
 
@@ -530,6 +531,7 @@ impl ResortFrame {
             rise_m: None,
             duration_s: None,
             open: self.piste_shapes[k].open,
+            preparation: false,
         }
     }
 
@@ -594,6 +596,8 @@ pub struct Picked {
     pub duration_s: Option<f64>,
     /// Whether it runs, or the piste is open, as its resort says (ResortLoader's `provide_status`); none when it doesn't.
     pub open: Option<bool>,
+    /// A lift `open` only as in preparation. A piste in preparation isn't open.
+    pub preparation: bool,
 }
 
 /// How near a tap must be to a lift's line, then a piste's, in density-independent pixels (the web's resortPick.ts).

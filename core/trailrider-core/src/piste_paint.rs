@@ -274,7 +274,7 @@ impl Brush {
                 out.push(Shape { points: self.pixels(ring), area: true, fill: SNOW, edge, edge_width, fill_width: 0.0 });
                 out.extend(hatched(ring, STRIPE_EVERY_M * m, STRIPE_M * m).iter().map(|s| self.stroke(s, fill, STRIPE_M)));
             }
-        } else if let Some(line) = &piste.line {
+        } else if let Some(line) = piste.line.as_ref().filter(|l| l.len() >= 2) {
             let over: Vec<&Ring> = closed.iter().filter(|r| r.colour == piste.colour).collect();
             for part in outside(&self.curve(line), &over, CURVE_STEP_M * self.ground) {
                 let length = length_of(&part);
@@ -481,6 +481,15 @@ mod tests {
         assert_eq!(first(None, None).fill, red(), "with no status at all, as before");
         let faint = first(None, Some(true)).fill;
         assert!(faint != red() && faint != SNOW, "{faint:x}");
+    }
+
+    #[test]
+    fn a_line_of_no_length_is_no_trouble() {
+        for open in [None, Some(true), Some(false)] {
+            for points in [&[][..], &[[100.0, 100.0]], &[[100.0, 100.0], [100.0, 100.0]]] {
+                resort_shapes(&[line(points, open), line(&[[500.0, 0.0], [500.0, 50.0]], Some(true))], &PICTURE, 1.0);
+            }
+        }
     }
 
     #[test]

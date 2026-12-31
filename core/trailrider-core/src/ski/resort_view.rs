@@ -143,7 +143,9 @@ enum Said {
 
 #[derive(Deserialize)]
 struct DetailsItem {
-    id: String,
+    /// One without says nothing, and the rest of the file still counts.
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     status: Option<String>,
 }
@@ -166,13 +168,14 @@ impl ResortView {
         for file in files {
             let Ok(details) = serde_json::from_str::<Details>(file) else { continue };
             for lift in details.lifts.into_iter().chain(details.slopes).flatten() {
+                let Some(id) = lift.id else { continue };
                 let said = match lift.status.as_deref() {
                     Some("open") => Said::Open,
                     Some("preparation") => Said::Preparation,
                     Some("closed") => Said::Closed,
                     _ => continue,
                 };
-                state.insert(format!("{}/{}/{}", details.country, details.id, lift.id), said);
+                state.insert(format!("{}/{}/{}", details.country, details.id, id), said);
             }
         }
         for lift in &mut self.lifts {
@@ -414,7 +417,8 @@ mod tests {
         assert_eq!(v.pistes.iter().map(|p| p.colour).collect::<Vec<_>>(), [Blue, Blue, Blue, Blue, Park, Red]);
         // A file with no list of lifts (null) still says of its slopes.
         let details = r#"{"country": "at", "id": "a", "lifts": null, "slopes": [
-            {"id": "S1", "status": "open"}, {"id": "S2", "status": "closed"}, {"id": "S3", "status": "preparation"}]}"#;
+            {"id": "S1", "status": "open"}, {"id": "S2", "status": "closed"}, {"id": "S3", "status": "preparation"},
+            {"id": null, "status": "open"}]}"#;
         v.set_details(&[details.into()]);
         let open = |v: &ResortView| v.pistes.iter().map(|p| p.open).collect::<Vec<_>>();
         assert_eq!(open(&v), [Some(true), Some(false), Some(false), None, None, None]);

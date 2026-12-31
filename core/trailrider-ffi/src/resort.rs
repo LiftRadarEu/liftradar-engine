@@ -143,8 +143,9 @@ impl ResortLoader {
         let size = size_for(land.half_m, land.ground_scale).coarsest(land.unit_m);
         let [cx, cy] = land.centre;
         let builder = HeightGridBuilder::new(land.origin, land.unit_m, cx, cy, size.half, size.n, size.zoom);
-        let found =
-            ResortFound { name: view.name.clone(), lifts: view.lifts.len() as u32, pistes: view.pistes.len() as u32, half_m: land.half_m };
+        // Snow parks aren't pistes, for the count.
+        let pistes = view.pistes.iter().filter(|p| p.colour != ski::PisteColour::Park).count();
+        let found = ResortFound { name: view.name.clone(), lifts: view.lifts.len() as u32, pistes: pistes as u32, half_m: land.half_m };
         let land = pack.and_then(Pack::land).map_or(Land::Tiles(builder), Land::Pack);
         *self.prepared() = Some(Prepared { view, land, town: Town::default() });
         Ok(found)

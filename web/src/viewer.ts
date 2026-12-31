@@ -28,7 +28,8 @@ export interface MountOptions {
    * liftradar's details files (`json/<country>/<id>.details.json`: the resort's and its linked area's
    * members'), as text: a ball over each of a running lift's stations is green, a closed one's red, and one's in
    * preparation green pulsing paler, its chairs edging back and forth as on a trial run. An open slope's piste is
-   * filled, one closed or in preparation striped, one it says nothing of pale. Unset: no balls, every piste filled.
+   * filled, one closed or in preparation striped, one it says nothing of pale. Unset: no balls, every piste
+   * filled (but `closed` resorts', striped).
    */
   details?: string[];
   /**
