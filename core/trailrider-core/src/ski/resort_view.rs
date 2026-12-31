@@ -4,7 +4,7 @@
 
 use super::SkiData;
 use super::data::ZOOM;
-use super::geo::{Frame, bounds, inside};
+use super::geo::{Frame, bounds, inside_area};
 use super::lift_match::lifts_and_info_of_resort;
 use super::pistes::pistes_of_resort;
 use super::types::{LiftInfo, Piste, PisteInfo, Point2, ResortLift, TwinLift};
@@ -250,12 +250,17 @@ pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option
 /// Which of a resort's pistes no way to a lift may ski: those shut (Piste::shut), and the lines nothing
 /// says of that lie mostly in a closed one's area, as most lines in an area have no status of their own.
 pub fn closed_pistes(pistes: &[Piste]) -> Vec<bool> {
-    let areas = |of: &dyn Fn(&Piste) -> bool| -> Vec<(&Vec<Point2>, [f64; 4])> {
-        pistes.iter().filter(|p| of(p)).flat_map(|p| p.areas.iter().flatten()).map(|ring| (ring, bounds(ring.iter().copied()))).collect()
+    let areas = |of: &dyn Fn(&Piste) -> bool| -> Vec<(&Vec<Vec<Point2>>, [f64; 4])> {
+        pistes
+            .iter()
+            .filter(|p| of(p))
+            .filter_map(|p| p.areas.as_ref())
+            .map(|rings| (rings, bounds(rings.iter().flatten().copied())))
+            .collect()
     };
     let (closed, running) = (areas(&|p| p.shut), areas(&|p| p.open.is_some() && !p.shut));
-    let within = |[x, y]: Point2, areas: &[(&Vec<Point2>, [f64; 4])]| {
-        areas.iter().any(|(ring, [x0, y0, x1, y1])| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1 && inside([x, y], ring))
+    let within = |[x, y]: Point2, areas: &[(&Vec<Vec<Point2>>, [f64; 4])]| {
+        areas.iter().any(|(rings, [x0, y0, x1, y1])| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1 && inside_area([x, y], rings))
     };
     let mostly_in_closed = |line: &[Point2]| {
         const PIECES: u32 = 8; // looked at in the middle of each, of every stretch between two points
@@ -460,5 +465,9 @@ mod tests {
             line(&[[60.0, 0.0], [60.0, 900.0]], Some(true)),
         ];
         assert_eq!(closed_pistes(&pistes), [true, false, false, true, false, false, false, false]);
+        // In a hole in the closed area, it isn't in it.
+        let mut holed = Piste { shut: true, ..area(0.0, Some(false)) };
+        holed.areas.as_mut().unwrap().push(vec![[40.0, 10.0], [60.0, 10.0], [60.0, 990.0], [40.0, 990.0], [40.0, 10.0]]);
+        assert_eq!(closed_pistes(&[holed, line(&[[50.0, 0.0], [50.0, 900.0]], None)]), [true, false]);
     }
 }

@@ -114,25 +114,25 @@ export function midway(line: Vec3[]): Vec3 | null {
   return line[line.length - 1]!;
 }
 
-/** Where a ring's name goes: a point inside it, as far from its edges as a few dozen tried are (a long
- * bent area's middle can be outside it). Null for a ring with nothing inside. */
-export function inside(ring: Vec3[]): [number, number] | null {
-  if (ring.length < 3) return null;
-  const xs = ring.map((p) => p[0]);
-  const zs = ring.map((p) => p[2]);
+/** Where an area's name goes (its outer ring, then its holes): a point inside it, as far from its edges as a few dozen tried are (a long
+ * bent area's middle can be outside it). Null for one with nothing inside. */
+export function inside(rings: Vec3[][]): [number, number] | null {
+  const outer = rings[0] ?? [];
+  if (outer.length < 3) return null;
+  const xs = outer.map((p) => p[0]);
+  const zs = outer.map((p) => p[2]);
+  const sides = rings.flatMap((ring) => ring.map((p, i) => [ring.at(i - 1)!, p] as const));
   const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
   const holds = (x: number, z: number) => {
     let odd = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [a, b] = [ring[i]!, ring[j]!];
+    for (const [b, a] of sides) {
       if (a[2] > z !== b[2] > z && x < ((b[0] - a[0]) * (z - a[2])) / (b[2] - a[2]) + a[0]) odd = !odd;
     }
     return odd;
   };
   const edge = (x: number, z: number) => {
     let best = Infinity;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [a, b] = [ring[j]!, ring[i]!];
+    for (const [a, b] of sides) {
       const [dx, dz] = [b[0] - a[0], b[2] - a[2]];
       const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz || 1)));
       best = Math.min(best, Math.hypot(x - a[0] - dx * t, z - a[2] - dz * t));

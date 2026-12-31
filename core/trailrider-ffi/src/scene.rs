@@ -79,6 +79,8 @@ pub struct Terrain {
 pub struct PisteShape {
     /// x, y after each other.
     pub points: Vec<f32>,
+    /// The holes in an area, as `points` each: not filled, but edged as the area is (an even-odd fill of them all).
+    pub holes: Vec<Vec<f32>>,
     pub area: bool,
     pub fill: u32,
     pub edge: u32,
@@ -448,7 +450,7 @@ struct ResortFrame {
     /// `lift_lines` follow the lift as drawn.
     lift_tracks: Vec<Vec<[f64; 3]>>,
     piste_lines: Vec<Option<Vec<[f64; 3]>>>,
-    piste_rings: Vec<Option<Vec<[f64; 3]>>>,
+    piste_rings: Vec<Option<Vec<Vec<[f64; 3]>>>>,
     lifts: Vec<(LiftFacts, LiftInfo)>,
     pistes: Vec<(PisteColour, PisteInfo)>,
     /// The lifts drawn as one of `lifts` (ResortView::twins): their own lines as `lift_lines`, and what the map
@@ -890,6 +892,7 @@ fn road_shapes(
             let width = road.class.width_m() / ground_scale * px;
             PisteShape {
                 points,
+                holes: Vec::new(),
                 area: false,
                 fill: ROAD_FILL,
                 edge: ROAD_EDGE,
@@ -908,6 +911,7 @@ fn village_shapes(villages: &Villages, half_m: f64, size: f64) -> Vec<PisteShape
         .into_iter()
         .map(|ring| PisteShape {
             points: ring.iter().flat_map(|&[x, z]| [((x + half_m) * px) as f32, ((z + half_m) * px) as f32]).collect(),
+            holes: Vec::new(),
             area: true,
             fill: VILLAGE_FILL,
             edge: VILLAGE_FILL,
@@ -1186,17 +1190,15 @@ fn midway(line: &[[f64; 3]]) -> Option<[f64; 3]> {
     line.last().copied()
 }
 
-/// Where a ring's name goes: a point inside it (x, z), as far from its edges as a few hundred tried are
-/// (a long bent area's middle can be outside it). None for a ring with nothing inside.
-fn inside(ring: &[[f64; 3]]) -> Option<[f64; 2]> {
-    if ring.len() < 3 {
-        return None;
-    }
+/// Where an area's name goes: a point inside it (x, z; its outer ring, then its holes), as far from its edges as a few hundred tried are
+/// (a long bent area's middle can be outside it). None for one with nothing inside.
+fn inside(rings: &[Vec<[f64; 3]>]) -> Option<[f64; 2]> {
+    let outer = rings.first().filter(|ring| ring.len() >= 3)?;
     let (mut x0, mut x1, mut z0, mut z1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
-    for p in ring {
+    for p in outer {
         (x0, x1, z0, z1) = (x0.min(p[0]), x1.max(p[0]), z0.min(p[2]), z1.max(p[2]));
     }
-    let pairs = || (0..ring.len()).map(|i| (ring[i], ring[(i + ring.len() - 1) % ring.len()]));
+    let pairs = || rings.iter().flat_map(|ring| (0..ring.len()).map(|i| (ring[i], ring[(i + ring.len() - 1) % ring.len()])));
     let holds = |x: f64, z: f64| {
         pairs().filter(|(a, b)| (a[2] > z) != (b[2] > z) && x < (b[0] - a[0]) * (z - a[2]) / (b[2] - a[2]) + a[0]).count() % 2 == 1
     };
@@ -1236,12 +1238,19 @@ const ROAD_EDGE: u32 = 0xFF4E_4B47;
 fn painted_with<'a>(shapes: impl IntoIterator<Item = &'a PisteShape>, size: usize) -> Painted {
     let mut painted = Painted::new(size);
     for shape in shapes {
-        let mut points: Vec<[f64; 2]> = shape.points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect();
+        let mut lines: Vec<Vec<[f64; 2]>> = std::iter::once(&shape.points)
+            .chain(&shape.holes)
+            .map(|points| points.as_chunks::<2>().0.iter().map(|p| p.map(f64::from)).collect())
+            .collect();
         if shape.area {
-            painted.area(std::slice::from_ref(&points));
-            points.extend(points.first().copied());
+            painted.area(&lines);
+            for ring in &mut lines {
+                ring.extend(ring.first().copied());
+            }
         }
-        painted.line(&points, f64::from(shape.edge_width));
+        for line in &lines {
+            painted.line(line, f64::from(shape.edge_width));
+        }
     }
     painted
 }
@@ -1250,6 +1259,7 @@ fn painted_with<'a>(shapes: impl IntoIterator<Item = &'a PisteShape>, size: usiz
 fn shapes_of(shapes: Vec<piste_paint::Shape>) -> Vec<PisteShape> {
     let shape = |s: piste_paint::Shape| PisteShape {
         points: s.points,
+        holes: s.holes,
         area: s.area,
         fill: s.fill,
         edge: s.edge,
@@ -1645,7 +1655,11 @@ impl Scene {
             holds
         };
         let piste = nearest(&mut r.piste_lines.iter().enumerate().filter_map(|(k, l)| l.as_ref().map(|l| (k, distance(l)))), PICK_PISTE_PX)
-            .or_else(|| r.piste_rings.iter().position(|ring| ring.as_ref().is_some_and(|ring| inside(ring))));
+            .or_else(|| {
+                r.piste_rings
+                    .iter()
+                    .position(|ring| ring.as_ref().is_some_and(|rings| rings.iter().filter(|ring| inside(ring)).count() % 2 == 1))
+            });
         self.mark(piste.map(|k| (PickedKind::Piste, k)));
         Some(r.piste_picked(piste?))
     }
@@ -1706,10 +1720,11 @@ impl Scene {
         let width = (look::number(&["pistes", "widthM"]) / r.ground_scale) * px;
         let mut shapes = Vec::new();
         for piste in run {
-            for ring in piste.areas.iter().flatten() {
+            if let Some((outer, holes)) = piste.areas.as_ref().and_then(|rings| rings.split_first()) {
                 let edge = (width * 0.3).max(2.0) as f32;
                 shapes.push(PisteShape {
-                    points: flat(ring),
+                    points: flat(outer),
+                    holes: holes.iter().map(|ring| flat(ring)).collect(),
                     area: true,
                     fill: 0xFFFF_FFFF,
                     edge: 0xFFFF_FFFF,
@@ -1721,6 +1736,7 @@ impl Scene {
                 let wide = (width * 1.6).max(3.0) as f32;
                 shapes.push(PisteShape {
                     points: flat(line),
+                    holes: Vec::new(),
                     area: false,
                     fill: 0xFFFF_FFFF,
                     edge: 0xFFFF_FFFF,
@@ -2141,10 +2157,10 @@ impl Scene {
         let lift_tracks: Vec<Vec<[f64; 3]>> = view.lifts.iter().map(|l| along(&l.whole, 0.0)).collect();
         let twin_lines: Vec<Vec<[f64; 3]>> = view.twins.iter().map(|t| along(&t.line, lift_up)).collect();
         let piste_lines: Vec<Option<Vec<[f64; 3]>>> = view.pistes.iter().map(|p| p.line.as_ref().map(|l| along(l, 0.0))).collect();
-        let piste_rings: Vec<Option<Vec<[f64; 3]>>> = view
+        let piste_rings: Vec<Option<Vec<Vec<[f64; 3]>>>> = view
             .pistes
             .iter()
-            .map(|p| p.areas.as_ref().and_then(|a| a.first()).map(|ring| ring.iter().map(|&q| on_land(q)).collect()))
+            .map(|p| p.areas.as_ref().map(|rings| rings.iter().map(|ring| ring.iter().map(|&q| on_land(q)).collect()).collect()))
             .collect();
         // The names: the places', each lift's halfway along it (the longer first), each piste's halfway
         // along its line or inside its area; a lift or piste with neither name nor number has none.
@@ -2188,7 +2204,7 @@ impl Scene {
         for (k, (piste, info)) in view.pistes.iter().zip(&view.piste_info).enumerate() {
             let at = match (&piste_lines[k], &piste_rings[k]) {
                 (Some(line), _) => midway(line),
-                (None, Some(ring)) => inside(ring).map(|[x, z]| [x, ground_at([x, z]), z]),
+                (None, Some(rings)) => inside(rings).map(|[x, z]| [x, ground_at([x, z]), z]),
                 _ => None,
             };
             let (Some(name), Some(at)) = (named(&info.name, &info.reference), at) else { continue };

@@ -1,7 +1,7 @@
 //! The pistes around a ski day, painted on the snow, and which one each stretch of a descent was on
 //! (web/src/core/ski/pistes.ts). Runs are their index in the merged data.
 
-use super::geo::{Frame, inside, metres_apart, sample_bounds, to_segment};
+use super::geo::{Frame, inside_area, metres_apart, sample_bounds, to_segment};
 use super::types::{ColourMetres, DescentStretch, Descents, Piste, PisteColour, PisteInfo, PisteTunnel, Point2, SkiRun};
 use crate::Day;
 use crate::samples::{Samples, State};
@@ -191,7 +191,7 @@ fn shared_with(run: &SkiRun, colour: PisteColour, runs: &[SkiRun]) -> Option<Pis
 /// What is near a cell: a piste's area whole, or one segment of its line.
 #[derive(Clone, Copy)]
 enum Near {
-    Ring(usize, usize),             // piste, ring
+    Area(usize),                    // piste
     Segment(usize, Point2, Point2), // piste, a, b
 }
 
@@ -255,8 +255,9 @@ pub(super) fn match_descents(day: &Day, samples: &[f32], runs: &[SkiRun]) -> Des
         }
     };
     for (k, piste) in pistes.iter().enumerate() {
-        for (r, ring) in piste.rings.iter().flatten().enumerate() {
-            index(ring, Near::Ring(k, r), &mut cells);
+        // Its holes are inside its outer ring.
+        if let Some(outer) = piste.rings.as_ref().and_then(|rings| rings.first()) {
+            index(outer, Near::Area(k), &mut cells);
         }
         if let Some(line) = &piste.line {
             for j in 1..line.len() {
@@ -270,8 +271,8 @@ pub(super) fn match_descents(day: &Day, samples: &[f32], runs: &[SkiRun]) -> Des
         let (mut best, mut best_d, mut area) = (On::Off, ON_PISTE_M, false);
         for near in cells.get(&(cell_of(p[0]), cell_of(p[1]))).map(Vec::as_slice).unwrap_or_default() {
             match *near {
-                Near::Ring(k, r) => {
-                    if !area && inside(p, &pistes[k].rings.as_ref().expect("a ring's piste has rings")[r]) {
+                Near::Area(k) => {
+                    if !area && pistes[k].rings.as_ref().is_some_and(|rings| inside_area(p, rings)) {
                         (best, best_d, area) = (On::Piste(k), 0.0, true);
                     }
                 }

@@ -925,16 +925,17 @@ final class DayRenderer: NSObject, MTKViewDelegate {
             }
             for shape in pistes.shapes {
                 let path = CGMutablePath()
-                let p = shape.points
-                for k in 0..<(p.count / 2) {
-                    let point = CGPoint(x: CGFloat(p[k * 2]), y: CGFloat(p[k * 2 + 1]))
-                    if k == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                for p in [shape.points] + shape.holes {
+                    for k in 0..<(p.count / 2) {
+                        let point = CGPoint(x: CGFloat(p[k * 2]), y: CGFloat(p[k * 2 + 1]))
+                        if k == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                    }
+                    if shape.area { path.closeSubpath() }
                 }
                 if shape.area {
-                    path.closeSubpath()
                     context.addPath(path)
                     context.setFillColor(color(shape.fill))
-                    context.fillPath()
+                    context.fillPath(using: .evenOdd)
                     context.addPath(path)
                     context.setStrokeColor(color(shape.edge))
                     context.setLineWidth(CGFloat(shape.edgeWidth))

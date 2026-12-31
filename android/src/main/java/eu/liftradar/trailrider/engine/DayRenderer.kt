@@ -972,12 +972,14 @@ class DayRenderer(
         }
         for (shape in shapes) {
             val path = Path()
-            val p = shape.points
-            for (k in 0 until p.size / 2) {
-                if (k == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[k * 2], p[k * 2 + 1])
+            path.fillType = Path.FillType.EVEN_ODD
+            for (p in listOf(shape.points) + shape.holes) {
+                for (k in 0 until p.size / 2) {
+                    if (k == 0) path.moveTo(p[0], p[1]) else path.lineTo(p[k * 2], p[k * 2 + 1])
+                }
+                if (shape.area) path.close()
             }
             if (shape.area) {
-                path.close()
                 paint.style = Paint.Style.FILL
                 paint.color = shape.fill.toInt()
                 canvas.drawPath(path, paint)

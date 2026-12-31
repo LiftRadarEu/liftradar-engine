@@ -16,6 +16,9 @@ type Point = [f64; 2];
 pub struct Shape {
     /// x, y after each other.
     pub points: Vec<f32>,
+    /// The holes in an area, as `points` each: not filled, but edged as the area is (an even-odd fill of them all).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<Vec<f32>>,
     pub area: bool,
     pub fill: u32,
     pub edge: u32,
@@ -106,11 +109,8 @@ pub fn resort_shapes(pistes: &[Piste], picture: &Picture, wide: f64) -> Vec<Shap
         Some(true) => 2,
     };
     sorted.sort_by_key(|p| (rank(p), place(p.colour)));
-    let closed: Vec<Ring> = pistes
-        .iter()
-        .filter(|p| p.open == Some(false))
-        .flat_map(|p| p.areas.iter().flatten().map(|ring| Ring::new(ring, p.colour)))
-        .collect();
+    let closed: Vec<Ring> =
+        pistes.iter().filter(|p| p.open == Some(false)).filter_map(|p| p.areas.as_ref().map(|rings| Ring::new(rings, p.colour))).collect();
     let mut out = Vec::new();
     for piste in &sorted {
         let (fill, edge) = colours(piste);
@@ -124,18 +124,18 @@ pub fn resort_shapes(pistes: &[Piste], picture: &Picture, wide: f64) -> Vec<Shap
     out
 }
 
-/// A closed area's outer ring, with its box, to look points up in.
+/// A closed area, its outer ring then its holes, with its box, to look points up in.
 struct Ring<'a> {
-    points: &'a [Point],
+    rings: &'a [Vec<Point>],
     colour: PisteColour,
     min: Point,
     max: Point,
 }
 
 impl<'a> Ring<'a> {
-    fn new(points: &'a [Point], colour: PisteColour) -> Self {
-        let fold = |f: fn(f64, f64) -> f64, from: f64| points.iter().fold([from; 2], |m, p| [f(m[0], p[0]), f(m[1], p[1])]);
-        Ring { points, colour, min: fold(f64::min, f64::INFINITY), max: fold(f64::max, f64::NEG_INFINITY) }
+    fn new(rings: &'a [Vec<Point>], colour: PisteColour) -> Self {
+        let fold = |f: fn(f64, f64) -> f64, from: f64| rings.iter().flatten().fold([from; 2], |m, p| [f(m[0], p[0]), f(m[1], p[1])]);
+        Ring { rings, colour, min: fold(f64::min, f64::INFINITY), max: fold(f64::max, f64::NEG_INFINITY) }
     }
 
     fn holds(&self, [x, y]: Point) -> bool {
@@ -143,7 +143,7 @@ impl<'a> Ring<'a> {
             return false;
         }
         let mut odd = false;
-        for (a, b) in edges(self.points) {
+        for (a, b) in self.rings.iter().flat_map(|ring| edges(ring)) {
             if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
                 odd = !odd;
             }
@@ -219,30 +219,39 @@ impl Brush {
         points.iter().flat_map(|[x, y]| [((x - cx + self.half) * self.px) as f32, ((y - cy + self.half) * self.px) as f32]).collect()
     }
 
+    /// An area, its outer ring then its holes.
+    fn area(&self, rings: &[Vec<Point>], fill: u32, edge: u32, edge_width: f32) -> Option<Shape> {
+        let (outer, holes) = rings.split_first()?;
+        let holes = holes.iter().map(|ring| self.pixels(ring)).collect();
+        Some(Shape { points: self.pixels(outer), holes, area: true, fill, edge, edge_width, fill_width: 0.0 })
+    }
+
     /// A line of one colour, `width` metres wide.
     fn stroke(&self, points: &[Point], colour: u32, width: f64) -> Shape {
         let width = (width * self.metre * self.px).max(1.0) as f32;
-        Shape { points: self.pixels(points), area: false, fill: colour, edge: colour, edge_width: width, fill_width: width }
+        Shape {
+            points: self.pixels(points),
+            holes: Vec::new(),
+            area: false,
+            fill: colour,
+            edge: colour,
+            edge_width: width,
+            fill_width: width,
+        }
     }
 
     /// A piste filled in its colour, its line's points as `points` has them.
     fn plain(&self, piste: &Piste, fill: [f64; 3], edge: [f64; 3], points: &dyn Fn(&[Point]) -> Vec<f32>, out: &mut Vec<Shape>) {
         let (fill, edge, shared) = (argb(fill), argb(edge), piste.also.is_some());
         if let Some(areas) = &piste.areas {
-            for ring in areas {
-                out.push(Shape {
-                    points: self.pixels(ring),
-                    area: true,
-                    fill,
-                    edge,
-                    edge_width: (self.width * if shared { 0.25 } else { 0.08 }).max(1.0) as f32,
-                    fill_width: 0.0,
-                });
-                if self.wide > 1.0 {
+            out.extend(self.area(areas, fill, edge, (self.width * if shared { 0.25 } else { 0.08 }).max(1.0) as f32));
+            if self.wide > 1.0 {
+                for ring in areas {
                     // As much wider as the lines are, in its own colour: a narrow one would be lost beside them.
                     let width = (self.width * (1.0 - 1.0 / self.wide)) as f32;
                     out.push(Shape {
                         points: self.pixels(&around(ring)),
+                        holes: Vec::new(),
                         area: false,
                         fill,
                         edge: fill,
@@ -254,6 +263,7 @@ impl Brush {
         } else if let Some(line) = &piste.line {
             out.push(Shape {
                 points: points(line),
+                holes: Vec::new(),
                 area: false,
                 fill,
                 edge,
@@ -269,11 +279,8 @@ impl Brush {
         let (fill, edge) = (argb(fill), argb(edge));
         let m = self.metre;
         if let Some(areas) = &piste.areas {
-            for ring in areas {
-                let edge_width = (CLOSED_EDGE_M * m * self.px).max(1.0) as f32;
-                out.push(Shape { points: self.pixels(ring), area: true, fill: SNOW, edge, edge_width, fill_width: 0.0 });
-                out.extend(hatched(ring, STRIPE_EVERY_M * m, STRIPE_M * m).iter().map(|s| self.stroke(s, fill, STRIPE_M)));
-            }
+            out.extend(self.area(areas, SNOW, edge, (CLOSED_EDGE_M * m * self.px).max(1.0) as f32));
+            out.extend(hatched(areas, STRIPE_EVERY_M * m, STRIPE_M * m).iter().map(|s| self.stroke(s, fill, STRIPE_M)));
         } else if let Some(line) = piste.line.as_ref().filter(|l| l.len() >= 2) {
             let over: Vec<&Ring> = closed.iter().filter(|r| r.colour == piste.colour).collect();
             for part in outside(&self.curve(line), &over, CURVE_STEP_M * self.ground) {
@@ -283,7 +290,15 @@ impl Brush {
                 }
                 let edge_width = self.width.max(2.0);
                 let fill_width = (edge_width - 2.0 * CLOSED_EDGE_M * m * self.px).max(1.0) as f32;
-                out.push(Shape { points: self.pixels(&part), area: false, fill: SNOW, edge, edge_width: edge_width as f32, fill_width });
+                out.push(Shape {
+                    points: self.pixels(&part),
+                    holes: Vec::new(),
+                    area: false,
+                    fill: SNOW,
+                    edge,
+                    edge_width: edge_width as f32,
+                    fill_width,
+                });
                 // Across the line rather than the land, or one along the stripes would be all stripe or all snow.
                 let reach = (look().pistes.width_m - STRIPE_M) / 2.0 * m;
                 let count = (length / (STRIPE_EVERY_M * std::f64::consts::SQRT_2 * m)).round().max(1.0);
@@ -386,18 +401,20 @@ fn around(ring: &[Point]) -> Vec<Point> {
 
 /// The stripes over an area, slanting up to the right, `every` apart and `width` wide (their round ends inside it): all
 /// areas' on the same lines, so two side by side are striped as one.
-fn hatched(ring: &[Point], every: f64, width: f64) -> Vec<[Point; 2]> {
+fn hatched(rings: &[Vec<Point>], every: f64, width: f64) -> Vec<[Point; 2]> {
     // Along the stripes and across them (y goes down).
     const D: f64 = std::f64::consts::FRAC_1_SQRT_2;
-    let turned: Vec<Point> = ring.iter().map(|&[x, y]| [(x - y) * D, (x + y) * D]).collect();
-    let (low, high) = turned.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
+    let turned: Vec<Vec<Point>> = rings.iter().map(|ring| ring.iter().map(|&[x, y]| [(x - y) * D, (x + y) * D]).collect()).collect();
+    let (low, high) = turned.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p[1]), h.max(p[1])));
     let mut out = Vec::new();
     if !low.is_finite() || !high.is_finite() {
         return out;
     }
     for k in (low / every).ceil() as i64..=(high / every).floor() as i64 {
         let v = k as f64 * every;
-        let mut cuts: Vec<f64> = edges(&turned)
+        let mut cuts: Vec<f64> = turned
+            .iter()
+            .flat_map(|ring| edges(ring))
             .filter(|(a, b)| (a[1] > v) != (b[1] > v))
             .map(|(a, b)| a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]))
             .collect();
@@ -500,6 +517,28 @@ mod tests {
         assert!(stripes.iter().all(|s| s.fill == red() && s.points.iter().all(|&v| (100.0..=400.0).contains(&v))));
         // Up to the right, in a picture whose y goes down.
         assert!(stripes.iter().all(|s| s.points[2] > s.points[0] && s.points[3] < s.points[1]));
+    }
+
+    #[test]
+    fn an_areas_holes_stay_empty() {
+        let holed = |open| {
+            let mut piste = square(100.0, 700.0, open);
+            piste.areas.as_mut().unwrap().extend(square(300.0, 500.0, None).areas.unwrap());
+            piste
+        };
+        let open = resort_shapes(&[holed(Some(true))], &PICTURE, 1.0);
+        assert_eq!(open.len(), 1, "one shape, not the hole filled over it");
+        assert_eq!((open[0].holes.len(), open[0].holes[0][0]), (1, 300.0));
+        // A closed one's stripes stop at the hole, and a closed line in it is drawn.
+        let across = line(&[[320.0, 400.0], [480.0, 400.0]], Some(false));
+        let shapes = resort_shapes(&[holed(Some(false)), across], &PICTURE, 1.0);
+        assert!(shapes.iter().any(|s| !s.area && s.fill == SNOW), "the line in the hole");
+        let stripes = resort_shapes(&[holed(Some(false))], &PICTURE, 1.0);
+        let in_hole = |x: f32, y: f32| x > 300.0 && x < 500.0 && y > 300.0 && y < 500.0;
+        assert!(stripes[1..].iter().all(|s| (0..=20).all(|k| {
+            let t = k as f32 / 20.0;
+            !in_hole(s.points[0] + (s.points[2] - s.points[0]) * t, s.points[1] + (s.points[3] - s.points[1]) * t)
+        })));
     }
 
     #[test]

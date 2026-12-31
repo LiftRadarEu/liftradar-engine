@@ -438,6 +438,7 @@ pub(super) fn route_mask(r: &ResortFrame, route: &ski::Route) -> Option<PisteMap
     let side = PICKED_PX as f32;
     let elsewhere = PisteShape {
         points: vec![0.0, 0.0, side, 0.0, side, side, 0.0, side],
+        holes: Vec::new(),
         area: true,
         fill: ROUTE_ELSEWHERE,
         edge: ROUTE_ELSEWHERE,
@@ -454,6 +455,7 @@ pub(super) fn route_mask(r: &ResortFrame, route: &ski::Route) -> Option<PisteMap
                 .iter()
                 .flat_map(|p| [((p[0] / r.ground_scale + r.half) * px) as f32, ((p[2] / r.ground_scale + r.half) * px) as f32])
                 .collect(),
+            holes: Vec::new(),
             area: false,
             fill: 0xFFFF_FFFF,
             edge: 0xFFFF_FFFF,

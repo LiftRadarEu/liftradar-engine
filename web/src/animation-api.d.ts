@@ -41,7 +41,7 @@ export type PisteColour = 'green' | 'blue' | 'red' | 'black' | 'orange' | 'park'
 
 /**
  * A downhill piste, in the samples' units (local mercator metres from `origin`): a line along it, or
- * the area it covers, as outer rings.
+ * the area it covers: its outer ring, then the holes in it.
  */
 export interface Piste {
   colour: PisteColour;

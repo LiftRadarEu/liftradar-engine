@@ -7,7 +7,7 @@ import type { Vec3 } from './stage.ts';
 const LIFT_PX = 12;
 const PISTE_PX = 9;
 
-/** A lift's and a piste's lines (and a piste's areas, outer rings first) in the scene, to pick from. */
+/** A lift's and a piste's lines (and a piste's area, its outer ring then its holes) in the scene, to pick from. */
 export type PickShapes = { lifts: Vec3[][]; pisteLines: (Vec3[] | null)[]; pisteAreas: (Vec3[][] | null)[] };
 
 /** A point on screen in CSS pixels, null behind the camera. */
@@ -64,6 +64,6 @@ export function pickAt(shapes: PickShapes, project: Project, x: number, y: numbe
     if (d < piste.d) piste = { index, d, at };
   });
   if (piste.index >= 0) return { kind: 'piste', index: piste.index, at: piste.at };
-  const area = shapes.pisteAreas.findIndex((rings) => rings?.[0] && inside(rings[0], project, x, y));
+  const area = shapes.pisteAreas.findIndex((rings) => (rings ?? []).filter((ring) => inside(ring, project, x, y)).length % 2 === 1);
   return area >= 0 ? { kind: 'piste', index: area, at: null } : null;
 }
