@@ -82,8 +82,8 @@ fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Opt
     };
     // How closely each of the given's points lies on a line (`nearness`; an area's inside it in full), when the
     // line (an area's edge) runs along the given: of two lifts side by side, the one the given lies on.
-    let on_line = |line: &[[f64; 2]], area: bool| -> Option<Vec<f64>> {
-        if line.len() < if area { 3 } else { 1 } || !near_box(line) {
+    let on_line = |line: &[[f64; 2]], holes: Option<&[Vec<[f64; 2]>]>| -> Option<Vec<f64>> {
+        if line.len() < if holes.is_some() { 3 } else { 1 } || !near_box(line) {
             return None;
         }
         let own = along(line);
@@ -91,17 +91,18 @@ fn best_along(r: &ResortFrame, kind: PickedKind, given: &[Vec<[f64; 2]>]) -> Opt
         if (on as f64) < ALONG_SHARE * own.len() as f64 {
             return None;
         }
-        Some(samples.iter().map(|&p| if area && holds(line, p) { 1.0 } else { nearness(off(line, p)) }).collect())
+        let in_area = |p| holes.is_some_and(|holes| holds(line, p) && !holes.iter().any(|hole| holds(hole, p)));
+        Some(samples.iter().map(|&p| if in_area(p) { 1.0 } else { nearness(off(line, p)) }).collect())
     };
     let near: Vec<Option<Vec<f64>>> = match kind {
-        PickedKind::Lift => r.lift_lines.iter().chain(&r.twin_lines).map(|l| on_line(&flat(l), false)).collect(),
+        PickedKind::Lift => r.lift_lines.iter().chain(&r.twin_lines).map(|l| on_line(&flat(l), None)).collect(),
         PickedKind::Piste => r
             .piste_lines
             .iter()
             .zip(&r.piste_rings)
-            .map(|(line, ring)| match (line, ring) {
-                (Some(line), _) => on_line(&flat(line), false),
-                (None, Some(ring)) => on_line(&flat(ring), true),
+            .map(|(line, rings)| match (line, rings.as_ref().and_then(|rings| rings.split_first())) {
+                (Some(line), _) => on_line(&flat(line), None),
+                (None, Some((outer, holes))) => on_line(&flat(outer), Some(&holes.iter().map(|hole| flat(hole)).collect::<Vec<_>>())),
                 (None, None) => None,
             })
             .collect(),

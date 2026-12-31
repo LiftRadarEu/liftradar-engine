@@ -135,6 +135,11 @@ pub(super) fn inside([x, y]: Point2, ring: &[Point2]) -> bool {
     hit
 }
 
+/// Whether a point is in an area: inside its outer ring and in none of its holes, the rings after it.
+pub(super) fn inside_area(p: Point2, rings: &[Vec<Point2>]) -> bool {
+    rings.iter().filter(|ring| inside(p, ring)).count() % 2 == 1
+}
+
 /// The smallest box around points: [x0, y0, x1, y1].
 pub(super) fn bounds(points: impl IntoIterator<Item = Point2>) -> [f64; 4] {
     let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];

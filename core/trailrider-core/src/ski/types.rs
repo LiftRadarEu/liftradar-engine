@@ -272,7 +272,7 @@ impl LiftKind {
     }
 }
 
-/// A downhill piste, in the samples' units: a line along it, or the area it covers, as outer rings.
+/// A downhill piste, in the samples' units: a line along it, or the area it covers: its outer ring, then the holes in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Piste {
     pub colour: PisteColour,

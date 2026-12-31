@@ -28,12 +28,12 @@ describe('a piste drawn as an area', () => {
   it('has its name inside it, though its corners’ mean is outside', () => {
     const mean = [band.reduce((a, p) => a + p[0], 0) / band.length, band.reduce((a, p) => a + p[2], 0) / band.length];
     expect(holds(band, mean[0]!, mean[1]!)).toBe(false);
-    const at = inside(band)!;
+    const at = inside([band])!;
     expect(holds(band, at[0], at[1])).toBe(true);
   });
 
   it('has none with too few corners', () => {
-    expect(inside(band.slice(0, 2))).toBeNull();
+    expect(inside([band.slice(0, 2)])).toBeNull();
   });
 });
 

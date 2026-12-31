@@ -20,8 +20,30 @@ const VILLAGE_FILL = '#f6f0e6';
 const ROAD_FILL = '#736f69';
 const ROAD_EDGE = '#4e4b47';
 
-/** A shape of the core's (piste_paint.rs), in the picture's pixels: `points` x, y after each other, colours 0xAARRGGBB. */
-type PisteShape = { points: number[]; area: boolean; fill: number; edge: number; edgeWidth: number; fillWidth: number };
+/** A shape of the core's (piste_paint.rs), in the picture's pixels: `points` x, y after each other, colours 0xAARRGGBB;
+ * an area's `holes`, as `points` each, aren't filled. */
+type PisteShape = { points: number[]; holes?: number[][]; area: boolean; fill: number; edge: number; edgeWidth: number; fillWidth: number };
+
+/** Paths on `ctx`, their points put on it by `at`: a line's or ring's, and an area's, its outer ring then its holes (to fill 'evenodd'). */
+function pathsOn(ctx: OffscreenCanvasRenderingContext2D, at: (p: [number, number]) => [number, number]) {
+  const add = (points: [number, number][], close: boolean) => {
+    points.forEach((p, k) => {
+      if (k) ctx.lineTo(...at(p));
+      else ctx.moveTo(...at(p));
+    });
+    if (close) ctx.closePath();
+  };
+  return {
+    path: (points: [number, number][], close: boolean) => {
+      ctx.beginPath();
+      add(points, close);
+    },
+    areaPath: (rings: [number, number][][]) => {
+      ctx.beginPath();
+      for (const ring of rings) add(ring, true);
+    },
+  };
+}
 
 /** A picture `size` pixels a side over the square of half-width `half` round (cx, cy), white, and its paths. */
 function picture(cx: number, cy: number, half: number, size: number) {
@@ -31,15 +53,8 @@ function picture(cx: number, cy: number, half: number, size: number) {
   ctx.fillRect(0, 0, size, size);
   ctx.lineJoin = ctx.lineCap = 'round';
   const px = size / (2 * half); // pixels per unit
-  const path = (points: [number, number][], close: boolean) => {
-    ctx.beginPath();
-    points.forEach(([x, y], k) => {
-      if (k) ctx.lineTo((x - cx + half) * px, (y - cy + half) * px);
-      else ctx.moveTo((x - cx + half) * px, (y - cy + half) * px);
-    });
-    if (close) ctx.closePath();
-  };
-  return { ctx, px, path };
+  const at = ([x, y]: [number, number]): [number, number] => [(x - cx + half) * px, (y - cy + half) * px];
+  return { ctx, px, ...pathsOn(ctx, at) };
 }
 
 /**
@@ -50,7 +65,7 @@ function picture(cx: number, cy: number, half: number, size: number) {
 export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number, groundScale: number, size: number) {
   const pistes = meta.pistes ?? [];
   if (!pistes.length) return null;
-  const { ctx, px, path } = picture(cx, cy, half, size);
+  const { ctx, px, path, areaPath } = picture(cx, cy, half, size);
   const width = (LOOK.pistes.widthM / groundScale) * px;
   const byColour = (piste: Piste) => ORDER.indexOf(piste.colour);
   for (const piste of [...pistes].sort((a, b) => byColour(a) - byColour(b))) {
@@ -59,14 +74,12 @@ export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number,
     const edge = piste.also ? darker(LOOK.pistes[piste.also], LOOK.pistes.sharedEdge) : darker(fill, LOOK.pistes.edge);
     const band = piste.also ? 1.3 : 1;
     if (piste.areas) {
-      for (const ring of piste.areas) {
-        path(ring, true);
-        ctx.fillStyle = fill;
-        ctx.fill();
-        ctx.strokeStyle = edge;
-        ctx.lineWidth = Math.max(1, width * (piste.also ? 0.25 : 0.08));
-        ctx.stroke();
-      }
+      areaPath(piste.areas);
+      ctx.fillStyle = fill;
+      ctx.fill('evenodd');
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = Math.max(1, width * (piste.also ? 0.25 : 0.08));
+      ctx.stroke();
     } else if (piste.line) {
       // A darker band under a narrower fill: the piste with its edges.
       path(piste.line, false);
@@ -118,13 +131,16 @@ export function paintResortPistes(
   }
   const shapes = JSON.parse(core.resortPisteShapes(JSON.stringify(pistes), cx, cy, half, groundScale, size, wide)) as PisteShape[];
   const css = (argb: number) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
-  for (const { points, area, fill, edge, edgeWidth, fillWidth } of shapes) {
+  for (const { points, holes = [], area, fill, edge, edgeWidth, fillWidth } of shapes) {
     ctx.beginPath();
-    for (let k = 0; k < points.length; k += 2) ctx.lineTo(points[k]!, points[k + 1]!);
+    for (const p of [points, ...holes]) {
+      ctx.moveTo(p[0]!, p[1]!);
+      for (let k = 2; k < p.length; k += 2) ctx.lineTo(p[k]!, p[k + 1]!);
+      if (area) ctx.closePath();
+    }
     if (area) {
-      ctx.closePath();
       ctx.fillStyle = css(fill);
-      ctx.fill();
+      ctx.fill('evenodd');
     }
     ctx.strokeStyle = css(edge);
     ctx.lineWidth = edgeWidth;
@@ -150,21 +166,14 @@ export function paintPicked(picked: Piste[], cx: number, cy: number, half: numbe
   ctx.fillRect(0, 0, size, size);
   const px = size / (2 * half);
   const at = ([x, y]: [number, number]): [number, number] => [(x - cx + half) * px, (y - cy + half) * px];
-  const path = (points: [number, number][], close: boolean) => {
-    ctx.beginPath();
-    points.forEach((p, k) => {
-      if (k) ctx.lineTo(...at(p));
-      else ctx.moveTo(...at(p));
-    });
-    if (close) ctx.closePath();
-  };
+  const { path, areaPath } = pathsOn(ctx, at);
   ctx.fillStyle = ctx.strokeStyle = '#ffffff';
   ctx.lineJoin = ctx.lineCap = 'round';
   const width = (LOOK.pistes.widthM / groundScale) * px;
   for (const piste of picked) {
-    for (const ring of piste.areas ?? []) {
-      path(ring, true);
-      ctx.fill();
+    if (piste.areas) {
+      areaPath(piste.areas);
+      ctx.fill('evenodd');
       ctx.lineWidth = Math.max(2, width * 0.3);
       ctx.stroke();
     }

@@ -119,8 +119,16 @@ fn far_first(props: &mut [Prop], view_yaw: f64) {
 const PISTE_CELL_M: f64 = 100.0; // the cells pistes are looked up by
 
 enum PistePart {
-    Segment { a: [f64; 2], b: [f64; 2], reach: f64 },
-    Area { ring: Vec<[f64; 2]>, reach: f64 },
+    Segment {
+        a: [f64; 2],
+        b: [f64; 2],
+        reach: f64,
+    },
+    /// Its outer ring, then its holes.
+    Area {
+        rings: Vec<Vec<[f64; 2]>>,
+        reach: f64,
+    },
 }
 
 /// Whether a place, `x, z` metres from the day's centre, is on one of its pistes as the engine paints
@@ -161,7 +169,7 @@ impl PisteTest {
         let index = |test: &mut PisteTest, part: PistePart| {
             let (points, reach): (&[[f64; 2]], f64) = match &part {
                 PistePart::Segment { a, b, reach } => (&[*a, *b], *reach),
-                PistePart::Area { ring, reach } => (ring, *reach),
+                PistePart::Area { rings, reach } => (&rings[0], *reach),
             };
             let lo = |k: usize| points.iter().map(|p| p[k]).fold(f64::INFINITY, f64::min);
             let hi = |k: usize| points.iter().map(|p| p[k]).fold(f64::NEG_INFINITY, f64::max);
@@ -176,9 +184,9 @@ impl PisteTest {
         for piste in pistes {
             if let Some(areas) = &piste.areas {
                 let reach = pixel_m.max(width_m * if piste.also.is_some() { 0.25 } else { 0.08 }) / 2.0;
-                for area in areas {
-                    let ring: Vec<[f64; 2]> = area.iter().map(|&p| metres(p)).collect();
-                    index(&mut test, PistePart::Area { ring, reach });
+                let rings: Vec<Vec<[f64; 2]>> = areas.iter().map(|ring| ring.iter().map(|&p| metres(p)).collect()).collect();
+                if !rings.is_empty() {
+                    index(&mut test, PistePart::Area { rings, reach });
                 }
             } else if let Some(line) = &piste.line {
                 let reach = (2.0 * pixel_m).max(width_m * if piste.also.is_some() { 1.3 } else { 1.0 }) / 2.0;
@@ -196,9 +204,11 @@ impl PisteTest {
         self.cells.get(&cell).is_some_and(|ids| {
             ids.iter().any(|&id| match &self.parts[id] {
                 PistePart::Segment { a, b, reach } => to_segment(x, z, *a, *b) <= *reach,
-                PistePart::Area { ring, reach } => {
-                    inside(x, z, ring)
-                        || (0..ring.len()).any(|k| to_segment(x, z, ring[if k == 0 { ring.len() - 1 } else { k - 1 }], ring[k]) <= *reach)
+                PistePart::Area { rings, reach } => {
+                    rings.iter().filter(|ring| inside(x, z, ring)).count() % 2 == 1
+                        || rings.iter().any(|ring| {
+                            (0..ring.len()).any(|k| to_segment(x, z, ring[if k == 0 { ring.len() - 1 } else { k - 1 }], ring[k]) <= *reach)
+                        })
                 }
             })
         })

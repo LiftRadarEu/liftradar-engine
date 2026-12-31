@@ -634,8 +634,8 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     pistes.forEach((piste, k) => {
       const info = resort.pisteInfo[k];
       const name = info?.name || info?.ref;
-      const ring = shapes.pisteAreas[k]?.[0];
-      const middle = ring && inside(ring);
+      const rings = shapes.pisteAreas[k];
+      const middle = rings && inside(rings);
       const at: Vec3 | null = shapes.pisteLines[k]
         ? midway(shapes.pisteLines[k])
         : middle

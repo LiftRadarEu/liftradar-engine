@@ -10,7 +10,7 @@ describe('pickAt', () => {
   const shapes = {
     lifts: [line([0, 0], [100, 0])],
     pisteLines: [line([0, 50], [100, 50]), null],
-    pisteAreas: [null, [line([200, 0], [300, 0], [300, 100], [200, 100])]],
+    pisteAreas: [null, [line([200, 0], [300, 0], [300, 100], [200, 100]), line([260, 10], [290, 10], [290, 30], [260, 30])]],
   };
 
   it('picks a lift near its line before anything else', () => {
@@ -20,6 +20,7 @@ describe('pickAt', () => {
   it('picks a piste near its line, or inside its area', () => {
     expect(pickAt(shapes, project, 50, 45)).toEqual({ kind: 'piste', index: 0, at: [50, 0, 50] });
     expect(pickAt(shapes, project, 250, 50)).toEqual({ kind: 'piste', index: 1, at: null });
+    expect(pickAt(shapes, project, 275, 20)).toBeNull(); // a hole in it
   });
 
   it('picks nothing away from them all', () => {
