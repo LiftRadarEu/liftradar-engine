@@ -292,6 +292,30 @@ fn station_status(lines: &[(Option<bool>, bool)]) -> u8 {
     }
 }
 
+/// The ball over a station in its lift's status, seen from further off than its roof is (models.wgsl's status ball).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StatusBall {
+    /// Its foot over the station's, metres: at the top of its roof.
+    pub rise_m: f64,
+    pub radius_m: f64,
+    /// Metres a pixel at the ball closer than which it shrinks away, gone at 4/5 of that: by then the roof, in the
+    /// status itself, is some 15 pixels across.
+    pub from_m: f64,
+}
+
+/// The status ball of a lift of this kind: a chairlift's roof is 22 m long, a rope tow's 5 m, and a
+/// magic carpet has only a sign, so theirs stay till much closer.
+pub fn status_ball(kind: LiftKind) -> StatusBall {
+    let (rise_m, radius_m, from_m) = match kind {
+        LiftKind::Ropetow => (4.5, 1.2, 0.4),
+        LiftKind::Carpet => (4.5, 1.2, 0.12), // no roof, only a small sign
+        LiftKind::Tram => (33.0, 2.4, 1.6),
+        LiftKind::Funicular => (14.0, 2.4, 1.6),
+        LiftKind::Chair | LiftKind::Gondola | LiftKind::Tbar | LiftKind::Platter | LiftKind::Jbar => (20.0, 2.4, 1.6),
+    };
+    StatusBall { rise_m, radius_m, from_m }
+}
+
 /// A model standing on its own on a resort's land: where a lift goes on past its edge (LIFT_EXIT),
 /// or a piste's tunnel's way in or out (TUNNEL_PORTAL), facing (+z) the way it says.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -2011,6 +2035,33 @@ mod tests {
             stopped: false,
             resort: None,
             trial: false,
+        }
+    }
+
+    #[test]
+    fn a_status_ball_stays_till_the_roof_shows() {
+        // Each kind's station on the realistic map, whose roof takes the status, at a resort's size.
+        let lift_m = look().resort.lift_m;
+        for (kind, station) in [
+            (LiftKind::Chair, "realStation"),
+            (LiftKind::Gondola, "realStationWide"),
+            (LiftKind::Tbar, "realStation"),
+            (LiftKind::Ropetow, "realRopeStation"),
+            (LiftKind::Carpet, "realCarpetStation"),
+            (LiftKind::Tram, "realTramStation"),
+            (LiftKind::Funicular, "realRailStation"),
+        ] {
+            let mesh = crate::models::mesh(station).unwrap();
+            let roof: Vec<&[f32]> = mesh.data.chunks(crate::models::MESH_FLOATS).filter(|v| v[crate::models::slot::TINT] > 0.5).collect();
+            let span = |axis: usize| {
+                let along = roof.iter().map(|v| f64::from(v[axis]) * lift_m);
+                along.clone().fold(f64::NEG_INFINITY, f64::max) - along.fold(f64::INFINITY, f64::min)
+            };
+            let top = roof.iter().map(|v| f64::from(v[1]) * lift_m).fold(f64::NEG_INFINITY, f64::max);
+            let ball = status_ball(kind);
+            let px = span(0).max(span(2)) / (ball.from_m * 0.8);
+            assert!((14.0..150.0).contains(&px), "{station}'s roof is {px} px when the ball has gone");
+            assert!((ball.rise_m - top).abs() < 1.0, "{station}'s ball is at {}, its roof's top at {top}", ball.rise_m);
         }
     }
 

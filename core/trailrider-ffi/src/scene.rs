@@ -26,7 +26,7 @@ use trailrider_core::camera::{FOLLOW_PITCH, FOVY, Rig, View, WIDE_PITCH, best_re
 use trailrider_core::forest_map::ForestMap;
 use trailrider_core::heights::{HeightGrid, raise_flat_land};
 use trailrider_core::huts;
-use trailrider_core::lift_scene::{LiftStyle, Lifts, STATION_UNKNOWN, Station};
+use trailrider_core::lift_scene::{LiftStyle, Lifts, STATION_UNKNOWN, Station, StatusBall, status_ball};
 use trailrider_core::look::{cartoon_unit, model_palette, rgb};
 use trailrider_core::models::{self, FigurePose, PROP_SIZE};
 use trailrider_core::motion::{CYCLE_RATE, HOLD_S, Motion, Pace, Shot, ShotTuning};
@@ -1099,13 +1099,8 @@ const STATION_MARKS_ZOOM: f64 = 3.0;
 const LABEL_STEPS: u32 = 40;
 /// A station's mark this far over it, clear of its roof (the web's RISE_M.station).
 const STATION_RISE_M: f64 = 14.0;
-/// A station's status ball: how far its foot is over the station's, its radius, metres, how many CSS pixels
-/// across it is at least, from afar, and the metres a pixel at it closer than which it shrinks away, gone at 4/5
-/// of that, where the roofs show the status (models.wgsl).
-const STATUS_BALL_RISE_M: f64 = 16.0;
-const STATUS_BALL_M: f64 = 2.4;
+/// How many CSS pixels across a station's status ball is at least, from afar (models.wgsl; lift_scene::status_ball).
 const STATUS_BALL_PX: f64 = 9.0;
-const STATUS_BALL_FROM: f64 = 5.0;
 /// Half the room a station's mark takes, which the names keep off (it's drawn 12 across).
 const STATION_HALF_PX: f64 = 7.0;
 /// At most this many names at once.
@@ -2029,8 +2024,9 @@ impl Scene {
             put(mesh, false, station_instance(station));
             // Over a station whose lift's status is known, a ball in it, seen from afar too.
             if station.status != STATION_UNKNOWN {
-                let at = [station.at[0], station.at[1] + STATUS_BALL_RISE_M, station.at[2]];
-                let mut ball = instance(at, 0.0, STATUS_BALL_FROM, STATUS_BALL_PX, STATUS_BALL_M / lift_m);
+                let StatusBall { rise_m, radius_m, from_m } = status_ball(station.kind);
+                let at = [station.at[0], station.at[1] + rise_m, station.at[2]];
+                let mut ball = instance(at, 0.0, from_m, STATUS_BALL_PX, radius_m / lift_m);
                 ball[7] = 10.0 + f32::from(station.status);
                 put("statusBall", false, ball);
             }

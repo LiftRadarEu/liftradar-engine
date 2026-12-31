@@ -12,7 +12,7 @@ import { type AlpineQuality, guessQuality, loadAlpine, paintedBits, stepDown } f
 import { fitDistance, type View } from './camera.ts';
 import { autoResize, projection } from './common.ts';
 import { terrainSize } from './heights.ts';
-import { buildLifts } from './lifts.ts';
+import { buildLifts, statusBall } from './lifts.ts';
 import { LOOK } from './look.ts';
 import {
   foodLabels,
@@ -35,7 +35,7 @@ import { REAL, terrainLook } from './realistic.ts';
 import { type PickShapes, pickAt } from './resortPick.ts';
 import { createDayScene } from './scene.ts';
 import { layOutSnowNames, type SnowName, snowNamesShown } from './snowNames.ts';
-import type { Mark, Vec3 } from './stage.ts';
+import type { LiftType, Mark, Vec3 } from './stage.ts';
 import { sunLight, sunPosition } from './sun.ts';
 import { loadHeightGrid } from './terrain.ts';
 import { PICKED_PX } from './terrainLayer.ts';
@@ -827,27 +827,25 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
   };
 }
 
-/** A station's status ball (the core's scene.rs STATUS_BALL_*): its foot over the station's, its radius, metres, and
- * how many CSS pixels across it is at least, from afar (models.wgsl). */
-const STATUS_BALL_RISE_M = 16;
-const STATUS_BALL_M = 2.4;
+/** How many CSS pixels across a station's status ball is at least, from afar (models.wgsl). */
 const STATUS_BALL_PX = 9;
 /** ...and on a linked area, whose stations are many and close together. */
 const AREA_BALL_PX = 5;
-/** Metres a pixel at the ball closer than which it shrinks away, gone at 4/5 of that, where the roofs show the status. */
-const STATUS_BALL_FROM = 5;
 
 /** Over each station whose lift's status is known, a ball in it (models.wgsl's stationPaint), `unit` metres a model unit. */
-function statusBalls(stations: { at: Vec3; status?: number }[], unit: number, px: number): Mark[] {
+function statusBalls(stations: { at: Vec3; kind: LiftType; status?: number }[], unit: number, px: number): Mark[] {
   return stations
     .filter((s) => s.status)
-    .map(({ at, status }) => ({
-      at: [at[0], at[1] + STATUS_BALL_RISE_M, at[2]] as Vec3,
-      yaw: 0,
-      pitch: STATUS_BALL_FROM,
-      model: 'statusBall',
-      stretch: px,
-      size: STATUS_BALL_M / unit,
-      status: 10 + (status ?? 0),
-    }));
+    .map(({ at, kind, status }) => {
+      const { riseM, radiusM, fromM } = statusBall(kind);
+      return {
+        at: [at[0], at[1] + riseM, at[2]] as Vec3,
+        yaw: 0,
+        pitch: fromM,
+        model: 'statusBall',
+        stretch: px,
+        size: radiusM / unit,
+        status: 10 + (status ?? 0),
+      };
+    });
 }
