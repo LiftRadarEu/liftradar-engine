@@ -19,6 +19,7 @@ pub mod look;
 pub mod math;
 pub mod models;
 pub mod motion;
+pub mod piste_paint;
 pub mod plan;
 mod prepare;
 pub mod props;

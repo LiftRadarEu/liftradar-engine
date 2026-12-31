@@ -30,6 +30,7 @@ use trailrider_core::lift_scene::{LiftStyle, Lifts, STATION_UNKNOWN, Station};
 use trailrider_core::look::{cartoon_unit, model_palette, rgb};
 use trailrider_core::models::{self, FigurePose, PROP_SIZE};
 use trailrider_core::motion::{CYCLE_RATE, HOLD_S, Motion, Pace, Shot, ShotTuning};
+use trailrider_core::piste_paint::{self, Picture};
 use trailrider_core::plan::DayPlan;
 use trailrider_core::props::{PisteTest, Prop, scatter_pines, scatter_props};
 use trailrider_core::ski::{LiftFacts, LiftInfo, LiftKind, Piste, PisteColour, PisteInfo, ResortView, piste_run};
@@ -290,7 +291,7 @@ pub struct ScreenLabel {
     pub major: bool,
     /// A lift's type as the map has it (OpenSkiData's), for its picture.
     pub lift_type: Option<String>,
-    /// A piste's colour on the signs: green, blue, red, black, orange.
+    /// A piste's colour on the signs: green, blue, red, black, orange; park for a snow park.
     pub colour: Option<String>,
     /// A station's: its lift runs (true) or doesn't (false).
     pub open: Option<bool>,
@@ -482,13 +483,13 @@ impl ResortFrame {
     /// What the map says of lift `k`, as a tap on it gives it.
     fn lift_picked(&self, k: usize) -> Picked {
         let (facts, info) = &self.lifts[k];
-        Self::lift_card(k, facts, info)
+        Picked { open: self.lift_open[k], ..Self::lift_card(k, facts, info) }
     }
 
     /// What the map says of twin `t` (`twins`), drawn as its lift: picked, that one is marked.
     fn twin_picked(&self, t: usize) -> Picked {
         let (k, facts, info) = &self.twins[t];
-        Self::lift_card(*k, facts, info)
+        Picked { open: self.lift_open[*k], ..Self::lift_card(*k, facts, info) }
     }
 
     fn lift_card(k: usize, facts: &LiftFacts, info: &LiftInfo) -> Picked {
@@ -506,6 +507,7 @@ impl ResortFrame {
             length_m: Some(info.length_m),
             rise_m: info.rise_m,
             duration_s: info.duration_s,
+            open: None,
         }
     }
 
@@ -527,6 +529,7 @@ impl ResortFrame {
             length_m: run.down_m.or(info.length_m),
             rise_m: None,
             duration_s: None,
+            open: self.piste_shapes[k].open,
         }
     }
 
@@ -581,7 +584,7 @@ pub struct Picked {
     /// People an hour.
     pub capacity: Option<f64>,
     pub bubble: bool,
-    /// A piste's colour (green, blue, red, black, orange) and its difficulty as the map has it.
+    /// A piste's colour (green, blue, red, black, orange; park for a snow park) and its difficulty as the map has it.
     pub colour: Option<String>,
     pub difficulty: Option<String>,
     /// Along it with the climb, metres. A piste's: the longest way down through the pieces the tap marks
@@ -589,6 +592,8 @@ pub struct Picked {
     pub length_m: Option<f64>,
     pub rise_m: Option<f64>,
     pub duration_s: Option<f64>,
+    /// Whether it runs, or the piste is open, as its resort says (ResortLoader's `provide_status`); none when it doesn't.
+    pub open: Option<bool>,
 }
 
 /// How near a tap must be to a lift's line, then a piste's, in density-independent pixels (the web's resortPick.ts).
@@ -626,8 +631,6 @@ pub struct Scene {
     resort: Option<ResortFrame>,
     live: Mutex<Live>,
 }
-
-const PISTE_ORDER: [PisteColour; 5] = [PisteColour::Green, PisteColour::Blue, PisteColour::Red, PisteColour::Orange, PisteColour::Black];
 
 fn instance(at: [f64; 3], yaw: f64, pitch: f64, stretch: f64, size: f64) -> [f32; 8] {
     [at[0] as f32, at[1] as f32, at[2] as f32, yaw as f32, pitch as f32, stretch as f32, size as f32, 0.0]
@@ -740,11 +743,10 @@ impl Scene {
             })
             .collect();
 
-        let pistes = meta
-            .pistes
-            .as_ref()
-            .filter(|p| !p.is_empty() && ride.is_none())
-            .map(|pistes| piste_map(pistes, plan.centre, pistes_half, plan.ground_scale, piste_px));
+        let pistes = meta.pistes.as_ref().filter(|p| !p.is_empty() && ride.is_none()).map(|pistes| {
+            let picture = Picture { centre: plan.centre, half: pistes_half, ground_scale: plan.ground_scale, size: piste_px };
+            PisteMap { size: piste_px as u32, shapes: shapes_of(piste_paint::day_shapes(pistes, &picture)) }
+        });
 
         // The realistic map's land and forest are the alpine map's.
         let alpine = (realistic && ride.is_none()).then(|| {
@@ -1245,50 +1247,17 @@ fn painted_with<'a>(shapes: impl IntoIterator<Item = &'a PisteShape>, size: usiz
     painted
 }
 
-fn piste_map(pistes: &[Piste], centre: [f64; 2], half: f64, ground_scale: f64, size: f64) -> PisteMap {
-    let px = size / (2.0 * half);
-    let [cx, cy] = centre;
-    let flat = |points: &[[f64; 2]]| -> Vec<f32> {
-        points.iter().flat_map(|[x, y]| [((x - cx + half) * px) as f32, ((y - cy + half) * px) as f32]).collect()
+/// The core's shapes (piste_paint) as the phones take them.
+fn shapes_of(shapes: Vec<piste_paint::Shape>) -> Vec<PisteShape> {
+    let shape = |s: piste_paint::Shape| PisteShape {
+        points: s.points,
+        area: s.area,
+        fill: s.fill,
+        edge: s.edge,
+        edge_width: s.edge_width,
+        fill_width: s.fill_width,
     };
-    let width = (look::number(&["pistes", "widthM"]) / ground_scale) * px;
-    let edge_by = look::number(&["pistes", "edge"]);
-    let shared_by = look::number(&["pistes", "sharedEdge"]);
-    let colour = |c: PisteColour| look::color(&["pistes", c.as_str()]);
-    let darker = |[r, g, b]: [f64; 3], by: f64| [r * by, g * by, b * by];
-    let mut sorted: Vec<_> = pistes.iter().collect();
-    sorted.sort_by_key(|p| PISTE_ORDER.iter().position(|&c| c == p.colour));
-    let mut shapes = Vec::new();
-    for piste in sorted {
-        let fill = colour(piste.colour);
-        let edge = match piste.also {
-            Some(also) => darker(colour(also), shared_by),
-            None => darker(fill, edge_by),
-        };
-        let shared = piste.also.is_some();
-        if let Some(areas) = &piste.areas {
-            for ring in areas {
-                shapes.push(PisteShape {
-                    points: flat(ring),
-                    area: true,
-                    fill: look::argb(fill),
-                    edge: look::argb(edge),
-                    edge_width: (width * if shared { 0.25 } else { 0.08 }).max(1.0) as f32,
-                    fill_width: 0.0,
-                });
-            }
-        } else if let Some(line) = &piste.line {
-            shapes.push(PisteShape {
-                points: flat(line),
-                area: false,
-                fill: look::argb(fill),
-                edge: look::argb(edge),
-                edge_width: (width * if shared { 1.3 } else { 1.0 }).max(2.0) as f32,
-                fill_width: (width * 0.84 * if shared { 0.85 } else { 1.0 }).max(1.0) as f32,
-            });
-        }
-    }
-    PisteMap { size: size as u32, shapes }
+    shapes.into_iter().map(shape).collect()
 }
 
 /// Light direction and color for the land: low sun is warmer and casts long shadows (sun.ts).
@@ -2094,11 +2063,8 @@ impl Scene {
         let valley = towns::valley_roads(roads, villages, &stations, &square, &ground_at);
         let mut under = village_shapes(villages, half_m, piste_px);
         under.extend(road_shapes(&valley, land.origin, land.unit_m, centre, half, ground_scale, piste_px));
-        let pistes = (!painted.is_empty() || !under.is_empty()).then(|| {
-            let mut map = piste_map(painted, centre, half, ground_scale, piste_px);
-            map.shapes.splice(0..0, under);
-            map
-        });
+        under.extend(shapes_of(piste_paint::resort_shapes(painted, &Picture { centre, half, ground_scale, size: piste_px }, 1.0)));
+        let pistes = (!under.is_empty()).then_some(PisteMap { size: piste_px as u32, shapes: under });
         // The real forest, off whatever is painted on the snow, the lifts' ways and the houses.
         let alpine = alpine.map(|land| {
             let painted = painted_with(pistes.iter().flat_map(|map| &map.shapes), piste_px as usize);
@@ -2138,7 +2104,7 @@ impl Scene {
         let mut framed: Vec<[f64; 3]> = view.outline.iter().map(|&p| on_land(p)).collect();
         framed.extend(&stations);
         let mut seen = stations.clone();
-        for piste in &view.pistes {
+        for piste in view.pistes.iter().filter(|p| p.colour != PisteColour::Park) {
             let points = piste.line.as_deref().or_else(|| piste.areas.as_ref().and_then(|a| a.first()).map(Vec::as_slice)).unwrap_or(&[]);
             seen.extend(points.iter().step_by(4).map(|&p| on_land(p)));
         }

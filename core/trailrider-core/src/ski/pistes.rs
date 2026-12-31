@@ -44,6 +44,12 @@ fn colour_of(run: &SkiRun) -> Option<PisteColour> {
     if piste { piste_colour(run.difficulty.as_deref(), run.conv.as_deref()) } else { None }
 }
 
+/// Whether a run is a snow park and no piste: one that's skied down as a piste too is that.
+fn is_park(run: &SkiRun) -> bool {
+    let has = |what: &str| run.uses.as_ref().is_some_and(|uses| uses.iter().any(|u| u == what));
+    has("snow_park") && !has("downhill") && !has("connection")
+}
+
 /// The downhill pistes within PISTE_NEAR_M of the route, in the samples' units, for the engine to paint.
 pub(super) fn pistes_of(day: &Day, runs: &[SkiRun]) -> Vec<Piste> {
     let frame = Frame::of(day);
@@ -58,26 +64,37 @@ pub(super) fn pistes_of(day: &Day, runs: &[SkiRun]) -> Vec<Piste> {
         if let Some(poly) = run.poly.as_ref().filter(|p| !p.is_empty()) {
             let areas: Vec<Vec<Point2>> = poly.iter().map(|ring| to_local(ring)).collect();
             if areas.iter().any(|ring| near(ring)) {
-                out.push(Piste { colour, line: None, areas: Some(areas), also, tunnel: None });
+                out.push(Piste { colour, line: None, areas: Some(areas), also, tunnel: None, open: None, item: None, resort: None });
             }
         } else if let Some(c) = run.c.as_ref().filter(|c| c.len() >= 2) {
             let line = to_local(c);
             if near(&line) {
-                out.push(Piste { colour, line: Some(line), areas: None, also, tunnel: tunnel_of(run) });
+                out.push(Piste {
+                    colour,
+                    line: Some(line),
+                    areas: None,
+                    also,
+                    tunnel: tunnel_of(run),
+                    open: None,
+                    item: None,
+                    resort: None,
+                });
             }
         }
     }
     out
 }
 
-/// A liftradar resort's pistes (those whose `lr`, <country>/<id>, it is `of`: a linked area's are several resorts'), with no day, in `frame`'s units, each with
+/// A liftradar resort's pistes and snow parks (those whose `lr`, <country>/<id>, it is `of`: a linked area's are several resorts'), with no day, in `frame`'s units, each with
 /// what the map says of it for a page to show.
 pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], of: impl Fn(Option<&str>) -> bool) -> Vec<(Piste, PisteInfo)> {
     let to_local = |points: &[Point2]| points.iter().map(|&[lon, lat]| frame.local(lon, lat)).collect::<Vec<Point2>>();
     let mut out = Vec::new();
     for run in runs.iter().filter(|r| of(r.lr.as_deref())) {
-        let Some(colour) = colour_of(run) else { continue };
-        let also = shared_with(run, colour, runs);
+        let park = is_park(run).then_some(PisteColour::Park);
+        let Some(colour) = colour_of(run).or(park) else { continue };
+        let also = if park.is_some() { None } else { shared_with(run, colour, runs) };
+        let (item, resort) = (run.item.clone(), run.lr.clone());
         let info = |length_m: Option<f64>| PisteInfo {
             name: run.name.clone(),
             reference: run.reference.clone(),
@@ -87,13 +104,22 @@ pub(super) fn pistes_of_resort(frame: &Frame, runs: &[SkiRun], of: impl Fn(Optio
         };
         if let Some(poly) = run.poly.as_ref().filter(|p| !p.is_empty()) {
             out.push((
-                Piste { colour, line: None, areas: Some(poly.iter().map(|ring| to_local(ring)).collect()), also, tunnel: None },
+                Piste {
+                    colour,
+                    line: None,
+                    areas: Some(poly.iter().map(|ring| to_local(ring)).collect()),
+                    also,
+                    tunnel: None,
+                    open: None,
+                    item,
+                    resort,
+                },
                 info(None),
             ));
         } else if let Some(c) = run.c.as_ref().filter(|c| c.len() >= 2) {
             let length: f64 = c.windows(2).map(|w| metres_apart(w[0], w[1])).sum();
             out.push((
-                Piste { colour, line: Some(to_local(c)), areas: None, also, tunnel: tunnel_of(run) },
+                Piste { colour, line: Some(to_local(c)), areas: None, also, tunnel: tunnel_of(run), open: None, item, resort },
                 info(Some(crate::math::js_round(length))),
             ));
         }

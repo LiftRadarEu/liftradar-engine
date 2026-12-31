@@ -29,7 +29,7 @@ import {
 } from './mapLabels.ts';
 import { createLiftsStage, createSolidPropStage, REALISTIC_PROPS, withLift, withMarks } from './meshes.ts';
 import { cameraMatrices, createMapOrbit, FOVY, projectToScreen } from './orbit.ts';
-import { paintPicked, paintPistes } from './pistes.ts';
+import { paintPicked, paintResortPistes } from './pistes.ts';
 import { scatterPines } from './props.ts';
 import { REAL, terrainLook } from './realistic.ts';
 import { type PickShapes, pickAt } from './resortPick.ts';
@@ -124,7 +124,7 @@ export type PisteInfo = { name?: string; ref?: string; difficulty?: string; conv
 /** A lift (its kind and facts: type, seats, capacity…) or a piste (its colour) that was clicked. */
 export type ResortPick = { x: number; y: number } & (
   | { kind: 'lift'; lift: ResortLift; info: LiftInfo }
-  | { kind: 'piste'; colour: Piste['colour']; info: PisteInfo }
+  | { kind: 'piste'; colour: Piste['colour']; open?: boolean; info: PisteInfo }
 );
 
 export interface ResortView {
@@ -326,16 +326,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // A linked area is several times a resort's size: its pistes wider by as much, so they show from where it's all seen.
     const pisteScale = options.area ? Math.min(AREA_WIDEST, Math.max(1, halfM / AREA_WIDE_FROM_M)) : 1;
     const pisteMapPx = pack?.tier.pistePx ?? R.pisteMapPx;
-    const pisteMap = paintPistes(
-      lifts.openPistes ? { ...meta, pistes: open } : meta,
-      cx,
-      cy,
-      half,
-      groundScale,
-      pisteMapPx,
-      under,
-      pisteScale,
-    );
+    const pisteMap = paintResortPistes(open, cx, cy, half, groundScale, pisteMapPx, under, pisteScale);
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
     const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
     pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
@@ -402,7 +393,9 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     };
     const seen = [
       ...stations.flatMap((p) => [...p]),
-      ...pistes.flatMap((p) => (p.line ?? p.areas?.[0] ?? []).filter((_, k) => k % 4 === 0).flatMap(onGround)),
+      ...pistes
+        .filter((p) => p.colour !== 'park')
+        .flatMap((p) => (p.line ?? p.areas?.[0] ?? []).filter((_, k) => k % 4 === 0).flatMap(onGround)),
     ];
     const ups = resortLifts.flatMap((l) => [(l.line[1][0] - l.line[0][0]) * groundScale, (l.line[1][1] - l.line[0][1]) * groundScale]);
     const view = (aspect: number) => cameraMatrices(cam, aspect, [0, 0], pack?.round ? SEEN_M : 0);
@@ -544,7 +537,15 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         // Its length: the longest way down through what's marked, its own when that has no line.
         const info = resort.pisteInfo[hit.index]!;
         const lengthM = run?.downM ?? info.lengthM;
-        options.onPick({ kind: 'piste', colour: pistes[hit.index]!.colour, info: { ...info, ...(lengthM ? { lengthM } : {}) }, x, y });
+        const { colour, open } = pistes[hit.index]!;
+        options.onPick({
+          kind: 'piste',
+          colour,
+          ...(open === undefined ? {} : { open }),
+          info: { ...info, ...(lengthM ? { lengthM } : {}) },
+          x,
+          y,
+        });
       }
     });
     canvas.addEventListener('wheel', () => (touched = true), { once: true });
@@ -574,7 +575,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     options.onInfo?.({
       name: resort.name,
       lifts: resortLifts.length,
-      pistes: pistes.length,
+      pistes: pistes.filter((p) => p.colour !== 'park').length,
       halfM,
       towns: Boolean(towns),
       alpine: Boolean(pack),

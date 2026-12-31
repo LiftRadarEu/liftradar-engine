@@ -122,16 +122,18 @@ pub struct ResortView {
     pub twins: Vec<TwinLift>,
 }
 
-/// A liftradar resort's details file (`json/<country>/<id>.details.json`), as far as the lifts' statuses go.
+/// A liftradar resort's details file (`json/<country>/<id>.details.json`), as far as the lifts' and slopes' statuses go.
 #[derive(Deserialize)]
 struct Details {
     country: String,
     id: String,
     #[serde(default)]
-    lifts: Vec<DetailsLift>,
+    lifts: Option<Vec<DetailsItem>>,
+    #[serde(default)]
+    slopes: Option<Vec<DetailsItem>>,
 }
 
-/// A lift's status in a details file, as far as it's known.
+/// A lift's or slope's status in a details file, as far as it's known.
 #[derive(Clone, Copy, PartialEq)]
 enum Said {
     Open,
@@ -140,7 +142,7 @@ enum Said {
 }
 
 #[derive(Deserialize)]
-struct DetailsLift {
+struct DetailsItem {
     id: String,
     #[serde(default)]
     status: Option<String>,
@@ -151,19 +153,19 @@ impl ResortView {
     /// members, whose lifts it may show too), by the item the tiles link it to: open runs, closed doesn't,
     /// and preparation counts as open (the way to a lift takes it) but is marked so (ResortLift::preparation)
     /// where no item of the lift is open. A status it doesn't know, a lift no file lists and a file it can't
-    /// read say nothing. Called again, it starts anew from the files given. As `set_status` with no resort closed.
+    /// read say nothing. A piste goes by its slope's: open is, closed and in preparation aren't. Called again, it starts anew from the files given. As `set_status` with no resort closed.
     pub fn set_details(&mut self, files: &[String]) {
         self.set_status(files, &[]);
     }
 
     /// As `set_details`, and every lift of the resorts `closed` (`<country>/<id>`: those liftradar says are
     /// closed) is closed too, whatever their files say: a lift is closed when every resort it belongs to
-    /// is. A lift of no resort the tiles name goes by its files alone.
+    /// is. So is every piste of theirs. A lift of no resort the tiles name goes by its files alone.
     pub fn set_status(&mut self, files: &[String], closed: &[String]) {
         let mut state = std::collections::HashMap::new();
         for file in files {
             let Ok(details) = serde_json::from_str::<Details>(file) else { continue };
-            for lift in details.lifts {
+            for lift in details.lifts.into_iter().chain(details.slopes).flatten() {
                 let said = match lift.status.as_deref() {
                     Some("open") => Said::Open,
                     Some("preparation") => Said::Preparation,
@@ -189,6 +191,13 @@ impl ResortView {
                 Some(false)
             } else {
                 None
+            };
+        }
+        for piste in &mut self.pistes {
+            piste.open = if piste.resort.as_ref().is_some_and(|r| closed.contains(r)) {
+                Some(false)
+            } else {
+                piste.item.as_ref().and_then(|item| state.get(item)).map(|&said| said == Said::Open)
             };
         }
     }
@@ -354,5 +363,36 @@ mod tests {
         v.set_status(&[details.into()], &[]);
         let open: Vec<Option<bool>> = v.lifts.iter().map(|l| l.open).collect();
         assert_eq!(open, [Some(true), None, Some(true), None]);
+    }
+
+    #[test]
+    fn a_piste_goes_by_its_slope_and_a_park_is_drawn_though_it_has_no_difficulty() {
+        let square = r#"{"features": [{"properties": {"id": "at/a", "name": "A"}, "geometry": {"type": "Polygon",
+            "coordinates": [[[11.0, 47.0], [11.02, 47.0], [11.02, 47.02], [11.0, 47.0]]]}}]}"#;
+        let run = |uses: &str, more: &str| format!(r#"{{"uses": {uses}, "lr": "at/a", "c": [[11.0, 47.02], [11.0, 47.0]]{more}}}"#);
+        let runs = [
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S1""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S2""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S3""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy""#),
+            run(r#"["snow_park"]"#, r#", "name": "Betterpark""#),
+            run(r#"["downhill", "snow_park"]"#, r#", "difficulty": "intermediate""#),
+            run(r#"["nordic"]"#, ""),
+        ];
+        let tile = format!(r#"{{"v": 1, "areas": [], "lifts": [], "runs": [{}]}}"#, runs.join(", "));
+        let data = SkiData::merge("", &[Some(tile.as_str())]).unwrap();
+        let mut v = resort_view(&data, &find_resort(square, "at/a").unwrap().unwrap(), 500.0).unwrap();
+        use crate::ski::PisteColour::{Blue, Park, Red};
+        assert_eq!(v.pistes.iter().map(|p| p.colour).collect::<Vec<_>>(), [Blue, Blue, Blue, Blue, Park, Red]);
+        // A file with no list of lifts (null) still says of its slopes.
+        let details = r#"{"country": "at", "id": "a", "lifts": null, "slopes": [
+            {"id": "S1", "status": "open"}, {"id": "S2", "status": "closed"}, {"id": "S3", "status": "preparation"}]}"#;
+        v.set_details(&[details.into()]);
+        let open = |v: &ResortView| v.pistes.iter().map(|p| p.open).collect::<Vec<_>>();
+        assert_eq!(open(&v), [Some(true), Some(false), Some(false), None, None, None]);
+        v.set_status(&[details.into()], &["at/a".into()]);
+        assert_eq!(open(&v), [Some(false); 6]);
+        v.set_details(&[]);
+        assert_eq!(open(&v), [None; 6]);
     }
 }

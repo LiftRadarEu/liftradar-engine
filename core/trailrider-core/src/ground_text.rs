@@ -223,6 +223,7 @@ fn sign_colour(colour: Option<PisteColour>) -> [f64; 3] {
         Some(PisteColour::Blue) => 0x1F6FD1,
         Some(PisteColour::Red) => 0xD62828,
         Some(PisteColour::Orange) => 0xEF8A00,
+        Some(PisteColour::Park) => 0x00A3A8,
         _ => 0x111111,
     })
 }

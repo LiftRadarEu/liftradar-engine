@@ -213,6 +213,9 @@ impl ResortFrame {
                 .filter_map(|(k, line)| {
                     let line = line.as_ref().filter(|l| l.len() >= 2)?;
                     let (colour, info) = &self.pistes[k];
+                    if *colour == PisteColour::Park {
+                        return None; // jumps and rails are no way anywhere
+                    }
                     Some((NetWay { line: line.clone(), colour: *colour, name: info.name.clone(), reference: info.reference.clone() }, k))
                 })
                 .unzip();

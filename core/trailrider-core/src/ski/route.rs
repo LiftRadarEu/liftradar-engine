@@ -196,7 +196,7 @@ fn ski_speed(colour: PisteColour) -> f64 {
         PisteColour::Blue => 5.5,
         PisteColour::Red => 6.5,
         PisteColour::Black => 6.0,
-        PisteColour::Orange => 5.0,
+        PisteColour::Orange | PisteColour::Park => 5.0,
     }
 }
 
@@ -207,7 +207,7 @@ fn easy_weight(colour: PisteColour) -> f64 {
         PisteColour::Blue => 1.2,
         PisteColour::Red => 3.0,
         PisteColour::Black => 8.0,
-        PisteColour::Orange => 20.0,
+        PisteColour::Orange | PisteColour::Park => 20.0,
     }
 }
 
@@ -739,7 +739,7 @@ impl Network {
             }
             EdgeWhat::Piste { way } => {
                 let colour = self.ways[way].colour;
-                if colour == PisteColour::Orange || colour.hardness() > options.hardest.hardness() {
+                if matches!(colour, PisteColour::Orange | PisteColour::Park) || colour.hardness() > options.hardest.hardness() {
                     return None;
                 }
                 Some(e.time_s * if kind == RouteKind::Easiest { easy_weight(colour) } else { 1.0 })

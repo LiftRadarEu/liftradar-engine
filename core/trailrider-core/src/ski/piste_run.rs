@@ -181,7 +181,7 @@ mod tests {
     use crate::ski::PisteColour;
 
     fn piste(colour: PisteColour) -> Piste {
-        Piste { colour, line: Some(Vec::new()), areas: None, also: None, tunnel: None }
+        Piste { colour, line: Some(Vec::new()), areas: None, also: None, tunnel: None, open: None, item: None, resort: None }
     }
     fn named(name: &str, number: &str) -> PisteInfo {
         PisteInfo { name: Some(name.into()), reference: Some(number.into()), difficulty: None, conv: None, length_m: None }

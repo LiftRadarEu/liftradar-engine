@@ -27,7 +27,8 @@ export interface MountOptions {
   /**
    * liftradar's details files (`json/<country>/<id>.details.json`: the resort's and its linked area's
    * members'), as text: a ball over each of a running lift's stations is green, a closed one's red, and one's in
-   * preparation green pulsing paler, its chairs edging back and forth as on a trial run. Unset: no balls.
+   * preparation green pulsing paler, its chairs edging back and forth as on a trial run. An open slope's piste is
+   * filled, one closed or in preparation striped, one it says nothing of pale. Unset: no balls, every piste filled.
    */
   details?: string[];
   /**
@@ -69,11 +70,12 @@ export interface MountOptions {
 /**
  * What was clicked, where on the canvas (CSS pixels): a lift, with OpenSkiData's `type`, its seats
  * and capacity (people an hour) when the map has them, and its LiftInfo; or a piste, with its
- * colour on the signs and its PisteInfo.
+ * colour on the signs (`park` for a snow park) and its PisteInfo. `open` and `preparation` (a lift's, open only as in
+ * preparation) as the details files say; unset where they don't.
  */
 export type Picked = { x: number; y: number } & (
-  | ({ kind: 'lift'; type?: string; seats?: number; capacity?: number; tunnel?: boolean } & LiftInfo)
-  | ({ kind: 'piste'; colour: string } & PisteInfo)
+  | ({ kind: 'lift'; type?: string; seats?: number; capacity?: number; tunnel?: boolean; open?: boolean; preparation?: boolean } & LiftInfo)
+  | ({ kind: 'piste'; colour: string; open?: boolean } & PisteInfo)
 );
 
 export type { LabelLayers };
@@ -131,9 +133,13 @@ export function mountResort(canvas: HTMLCanvasElement, options: MountOptions): M
       if (!options.onPick) return;
       if (!picked) return options.onPick(null);
       const { x, y } = picked;
-      if (picked.kind === 'piste') return options.onPick({ kind: 'piste', colour: picked.colour, ...picked.info, x, y });
-      const { type, seats, capacity, tunnel } = picked.lift;
-      options.onPick({ kind: 'lift', type, seats, capacity, tunnel, ...picked.info, x, y });
+      if (picked.kind === 'piste') {
+        const { colour, open } = picked;
+        return options.onPick({ kind: 'piste', colour, ...(open === undefined ? {} : { open }), ...picked.info, x, y });
+      }
+      const { type, seats, capacity, tunnel, open, preparation } = picked.lift;
+      const status = { ...(open === undefined ? {} : { open }), ...(preparation ? { preparation } : {}) };
+      options.onPick({ kind: 'lift', type, seats, capacity, tunnel, ...status, ...picked.info, x, y });
     },
   });
   return {

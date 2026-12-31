@@ -348,12 +348,13 @@ private val STATION_CLOSED = Color(0xFFB91C1C)
 private val STATION_CLOSED_FILL = Color(0xFFFEE2E2)
 private val MARK_SHADE = Color(0x40000000)
 
-/** A piste's colour on the signs (green, blue, red, black, orange), as the names over the land show it; black for none. */
+/** A piste's colour on the signs (green, blue, red, black, orange, park), as the names over the land show it; black for none. */
 fun pisteSignColor(colour: String?): Color = when (colour) {
     "green" -> Color(0xFF2E9E3F)
     "blue" -> Color(0xFF1F6FD1)
     "red" -> Color(0xFFD62828)
     "orange" -> Color(0xFFEF8A00)
+    "park" -> Color(0xFF00A3A8)
     else -> Color(0xFF111111)
 }
 

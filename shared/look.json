@@ -146,6 +146,7 @@
     "red": "#ffc7c2",
     "black": "#a9adba",
     "orange": "#ffd9a8",
+    "park": "#b0eef0",
     "edge": 0.9,
     "sharedEdge": 0.9
   },
