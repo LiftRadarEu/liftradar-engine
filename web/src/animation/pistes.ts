@@ -98,9 +98,9 @@ export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number,
  * A resort's pistes and snow parks on its own map, over the square paintPistes takes, as the core shapes them
  * (piste_paint.rs, the phones' too): in their status, bending, with chevrons the way they go. `under`: the villages and
  * roads round it, painted first. `wide`: the lines this many times as wide as they are, for land so big they would be
- * lost on it. Null when there's nothing.
+ * lost on it. Null when there's nothing. It yields where it can stop on the way (shares.ts).
  */
-export function paintResortPistes(
+export function* paintingResortPistes(
   pistes: Piste[],
   cx: number,
   cy: number,
@@ -129,9 +129,11 @@ export function paintResortPistes(
     ctx.lineWidth = Math.max(1.5, w);
     ctx.stroke();
   }
+  yield;
   const shapes = JSON.parse(core.resortPisteShapes(JSON.stringify(pistes), cx, cy, half, groundScale, size, wide)) as PisteShape[];
   const css = (argb: number) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
   for (const { points, holes = [], area, fill, edge, edgeWidth, fillWidth } of shapes) {
+    yield;
     ctx.beginPath();
     for (const p of [points, ...holes]) {
       ctx.moveTo(p[0]!, p[1]!);
@@ -151,6 +153,7 @@ export function paintResortPistes(
       ctx.stroke();
     }
   }
+  yield;
   return { image: ctx.getImageData(0, 0, size, size) };
 }
 

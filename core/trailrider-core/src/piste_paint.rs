@@ -116,7 +116,10 @@ pub fn resort_shapes(pistes: &[Piste], picture: &Picture, wide: f64) -> Vec<Shap
         let (fill, edge) = colours(piste);
         match piste.open {
             Some(false) => brush.striped(piste, fill, edge, &closed, &mut out),
-            None if known => brush.plain(piste, pale(fill), pale(edge), &|line| brush.pixels(&brush.curve(line)), &mut out),
+            // A snow park's own colour is faint enough: paler it's lost on the snow, and hardly any has a status.
+            None if known && piste.colour != PisteColour::Park => {
+                brush.plain(piste, pale(fill), pale(edge), &|line| brush.pixels(&brush.curve(line)), &mut out)
+            }
             _ => brush.plain(piste, fill, edge, &|line| brush.pixels(&brush.curve(line)), &mut out),
         }
     }
@@ -498,6 +501,13 @@ mod tests {
         assert_eq!(first(None, None).fill, red(), "with no status at all, as before");
         let faint = first(None, Some(true)).fill;
         assert!(faint != red() && faint != SNOW, "{faint:x}");
+    }
+
+    #[test]
+    fn a_park_keeps_its_colour_without_a_status() {
+        let park = Piste { colour: PisteColour::Park, ..square(100.0, 200.0, None) };
+        let shapes = resort_shapes(&[park, line(&[[500.0, 0.0], [500.0, 50.0]], Some(true))], &PICTURE, 1.0);
+        assert_eq!(shapes[0].fill, argb(look().pistes.park));
     }
 
     #[test]

@@ -21,6 +21,14 @@ const SIMPLE_CELLS = 14;
 /** `status`: a lift station's, painting its canopy (models.wgsl): 0 none, 1 open, 2 closed. */
 export type Instance = { at: Vec3; yaw: number; pitch?: number; stretch?: number; size?: number; status?: number };
 
+/** What's drawn of a model far off, made once: some of them take a phone tens of milliseconds. */
+const simples = new WeakMap<Mesh, Mesh>();
+function simpleOf(mesh: Mesh) {
+  const less = simples.get(mesh) ?? simpler(mesh, SIMPLE_CELLS);
+  simples.set(mesh, less);
+  return less;
+}
+
 /** `unit` is world metres per model unit, or how to find it on each frame. */
 export function createMeshLayer(
   root: TgpuRoot,
@@ -41,7 +49,7 @@ export function createMeshLayer(
   let simple: { vertices: GPUBuffer; count: number } | null = null;
   const simpleMesh = () => {
     if (simple) return simple;
-    const less = simpler(mesh, SIMPLE_CELLS);
+    const less = simpleOf(mesh);
     const data = painted(less);
     const made = device.createBuffer({ size: Math.max(16, data.byteLength), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(made, 0, data);
@@ -455,6 +463,17 @@ export function createLiftsStage(parts: Record<string, LiftParts>, unit: number,
       };
     },
   };
+}
+
+/** Builds the models of createLiftsStage's `parts` ahead of it, with places to stop at between them (shares.ts). */
+export function* liftModels(parts: Record<string, LiftParts>, world: LiftWorld): Generator<void, void> {
+  for (const [key, { kind = key as LiftType, variant = 0 }] of Object.entries(parts)) {
+    const { rope: _, ...names } = liftKit(world, kind, variant);
+    for (const name of Object.values(names)) {
+      simpleOf(model(name));
+      yield;
+    }
+  }
 }
 
 /** The cartoon stage with its lift replaced by the solid one. */

@@ -1,6 +1,7 @@
 //! What the realistic map knows of the land (core/trailrider-core/src/terrain_look.rs):
 //! web/src/animation/realistic.ts.
 
+use trailrider_core::terrain_look::Looking;
 use wasm_bindgen::prelude::*;
 
 /// The realistic map's texture over the terrain square, `n` × `n` RGBA8: openness to the sky, hollows
@@ -11,6 +12,34 @@ use wasm_bindgen::prelude::*;
 pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[f64], reach_m: Option<f64>) -> Vec<u8> {
     let trees: Vec<[f64; 2]> = trees.as_chunks::<2>().0.to_vec();
     trailrider_core::terrain_look::terrain_look(heights, n, size_m, &trees, reach_m)
+}
+
+/// `terrainLook` some rows at a time, for a page to draw between them. `take` it when `rows` says it's done.
+#[wasm_bindgen]
+pub struct TerrainLooking {
+    heights: Vec<f32>,
+    looking: Looking,
+}
+
+#[wasm_bindgen]
+impl TerrainLooking {
+    #[wasm_bindgen(constructor)]
+    pub fn new(heights: Vec<f32>, n: usize, size_m: f64, trees: &[f64], reach_m: Option<f64>) -> Result<TerrainLooking, JsError> {
+        if n < 2 || heights.len() != n * n {
+            return Err(JsError::new("n by n heights"));
+        }
+        Ok(TerrainLooking { heights, looking: Looking::new(n, size_m, trees.as_chunks::<2>().0, reach_m) })
+    }
+
+    /// The next `count` rows; whether that was the last.
+    pub fn rows(&mut self, count: usize) -> bool {
+        self.looking.rows(&self.heights, count)
+    }
+
+    /// The texture; there's no more to do with this after.
+    pub fn take(self) -> Vec<u8> {
+        self.looking.out
+    }
 }
 
 /// The realistic map's detail tile, repeating, RGBA8: smooth noise, its slope east and south, white

@@ -8,6 +8,7 @@ import * as d from 'typegpu/data';
 import * as std from 'typegpu/std';
 import * as core from '../core/wasm/core.js';
 import { LOOK } from './look.ts';
+import { inShares } from './shares.ts';
 
 export const RealParams = d.struct({
   invViewProj: d.mat4x4f, // for the sky: the ray through each pixel
@@ -116,6 +117,10 @@ export function invert4(m: ArrayLike<number>) {
   );
 }
 
+/** Where the trees among `trees` stand, x and z each. */
+const treesOf = (trees: readonly { foot: readonly number[]; house?: boolean }[]) =>
+  Float64Array.from(trees.filter((t) => !t.house).flatMap((t) => [t.foot[0]!, t.foot[2]!]));
+
 /**
  * The core's texture over the terrain square (core/trailrider-core/src/terrain_look.rs), `n` × `n`
  * RGBA8: r openness to the sky, g and b hollows close by and wider around, a forest density from
@@ -129,8 +134,22 @@ export function terrainLook(
   trees: readonly { foot: readonly number[]; house?: boolean }[],
   reachM?: number,
 ) {
-  const xz = trees.filter((t) => !t.house).flatMap((t) => [t.foot[0]!, t.foot[2]!]);
-  return core.terrainLook(heights, n, 2 * halfM, Float64Array.from(xz), reachM);
+  return core.terrainLook(heights, n, 2 * halfM, treesOf(trees), reachM);
+}
+
+/** `terrainLook` a few rows at a time, `paused` between them, which says whether to give up: null then. Seconds of work
+ * on a phone where the land is wide, which at once would freeze the page. */
+export async function terrainLookBetweenFrames(
+  heights: Float32Array,
+  n: number,
+  halfM: number,
+  trees: readonly { foot: readonly number[]; house?: boolean }[],
+  paused: () => Promise<boolean>,
+) {
+  const looking = new core.TerrainLooking(heights, n, 2 * halfM, treesOf(trees));
+  if (await inShares((rows) => looking.rows(rows), paused)) return looking.take();
+  looking.free();
+  return null;
 }
 
 const [DETAIL_SIZE, DETAIL_CELLS, DETAIL_GAIN] = core.detailFrame() as unknown as [number, number, number];

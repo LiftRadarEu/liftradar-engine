@@ -27,13 +27,14 @@ import {
   type ScreenLabel,
   screenLabels,
 } from './mapLabels.ts';
-import { createLiftsStage, createSolidPropStage, REALISTIC_PROPS, withLift, withMarks } from './meshes.ts';
+import { createLiftsStage, createSolidPropStage, liftModels, REALISTIC_PROPS, withLift, withMarks } from './meshes.ts';
 import { cameraMatrices, createMapOrbit, FOVY, projectToScreen } from './orbit.ts';
-import { paintPicked, paintResortPistes } from './pistes.ts';
+import { paintingResortPistes, paintPicked } from './pistes.ts';
 import { scatterPines } from './props.ts';
-import { REAL, terrainLook } from './realistic.ts';
+import { REAL, terrainLookBetweenFrames } from './realistic.ts';
 import { type PickShapes, pickAt } from './resortPick.ts';
 import { createDayScene } from './scene.ts';
+import { atOnce, finished, inShares } from './shares.ts';
 import { layOutSnowNames, type SnowName, snowNamesShown } from './snowNames.ts';
 import type { LiftType, Mark, Vec3 } from './stage.ts';
 import { sunLight, sunPosition } from './sun.ts';
@@ -331,13 +332,14 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // A linked area is several times a resort's size: its pistes wider by as much, so they show from where it's all seen.
     const pisteScale = options.area ? Math.min(AREA_WIDEST, Math.max(1, halfM / AREA_WIDE_FROM_M)) : 1;
     const pisteMapPx = pack?.tier.pistePx ?? R.pisteMapPx;
-    const paintPistesNow = () => {
+    const paintingPistes = () => {
       const painted = statusShown ? open : open.map(({ open: _, ...piste }) => piste);
-      return paintResortPistes(painted, cx, cy, half, groundScale, pisteMapPx, under, pisteScale);
+      return paintingResortPistes(painted, cx, cy, half, groundScale, pisteMapPx, under, pisteScale);
     };
-    const pisteMap = paintPistesNow();
     // What the picture and the scene show now, for a change made while it loads.
     let drawnStatus = statusShown;
+    const pisteMap = await finished(paintingPistes(), paused);
+    if (await paused()) return;
     // The alpine map's forest: off whatever is painted (pistes, roads, villages), the lifts' ways and the houses.
     const ways = [...lifts.paths, ...houses.map((h) => h.foot)].flatMap(([x, , z]) => [x, z]);
     pack?.core.growForest(Float64Array.from(ways), pisteMap?.image.width ?? 0, pisteMap ? paintedBits(pisteMap.image) : undefined);
@@ -363,8 +365,11 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       ),
     );
     if (await paused()) return;
-    const look = terrainLook(grid.heights, gridN, halfM, pines);
-    if (await paused()) return;
+    const look = await terrainLookBetweenFrames(grid.heights, gridN, halfM, pines, paused);
+    if (!look || (await paused())) return;
+    if (pack && !(await inShares((rows) => pack.core.normalRows(rows), paused))) return;
+    await finished(liftModels(lifts.parts, 'realistic'), paused);
+    if (destroyed) return;
     // No route: one point, far off, and a run that never starts, so nothing of it is drawn.
     const nowhere = Float32Array.of(1e7, 0, 1e7, 0);
     const scene = await createDayScene(canvas, nowhere, [{ offset: 0, count: 1, start: 1e9 }], stage, 1, 'snow', 'realistic', false, true);
@@ -376,8 +381,8 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     if (await paused()) return;
     scene.setTerrain(grid.heights, gridN, pisteMap?.image, look, pack ?? undefined);
     scene.setCables(lifts.cables);
-    scene.showStatus(statusShown);
-    lifts.showStatus(statusShown);
+    scene.showStatus(drawnStatus);
+    lifts.showStatus(drawnStatus);
     if (await paused()) return;
 
     // Framed: the outline's points and the lifts' stations, at the land's height there.
@@ -586,7 +591,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         scene.showStatus(statusShown);
         lifts.showStatus(statusShown);
         // The status is only of what's painted: nothing to paint anew where there are no pistes.
-        const picture = open.length ? paintPistesNow() : null;
+        const picture = open.length ? atOnce(paintingPistes()) : null;
         if (picture) scene.setPicture(picture.image);
       },
       north() {
