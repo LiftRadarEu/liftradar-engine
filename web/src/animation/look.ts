@@ -180,6 +180,8 @@ export type Look = {
     red: Color;
     black: Color;
     orange: Color;
+    /** A snow park, on a resort's own map. */
+    park: Color;
     /** Its edge a little darker than the piste, as a groomer leaves it. */
     edge: number;
     /** A stretch two pistes share: its edges in the harder one's colour, this much darker. */

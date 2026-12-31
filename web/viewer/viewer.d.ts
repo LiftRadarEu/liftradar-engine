@@ -21,7 +21,9 @@ export interface MountOptions {
   /**
    * liftradar's details files (`json/<country>/<id>.details.json`: the resort's and its linked area's
    * members'), as text: a ball over each of a running lift's stations is green, a closed one's red, and one's in
-   * preparation green pulsing paler, its chairs edging back and forth as on a trial run. Unset: no balls.
+   * preparation green pulsing paler, its chairs edging back and forth as on a trial run. An open slope's piste is
+   * filled, one closed or in preparation striped, one it says nothing of pale. Unset: no balls, every piste
+   * filled (but `closed` resorts', striped).
    */
   details?: string[];
   /**
@@ -71,12 +73,15 @@ export interface MountOptions {
  * What was clicked, and where on the canvas (CSS pixels). A lift: OpenSkiData's `type` (chair_lift,
  * gondola…), seats and capacity (people an hour), whether in a tunnel, its name and number (`ref`),
  * length with the climb and the climb in metres, and the ride time in seconds, where the map has them.
- * A piste: its colour on the signs (green, blue, red, black, orange), name, number, OpenSkiData's
+ * A piste: its colour on the signs (green, blue, red, black, orange; park for a snow park), name, number, OpenSkiData's
  * `difficulty` (and colour convention `conv`, when not Europe's), and length in metres when it's a line.
+ * Both: `open`, and a lift's `preparation` (open only as in preparation), as the details files say; unset where they don't.
  */
 export type Picked = { x: number; y: number } & (
   | {
       kind: 'lift';
+      open?: boolean;
+      preparation?: boolean;
       type?: string;
       seats?: number;
       capacity?: number;
@@ -90,6 +95,7 @@ export type Picked = { x: number; y: number } & (
   | {
       kind: 'piste';
       colour: string;
+      open?: boolean;
       name?: string;
       ref?: string;
       difficulty?: string;

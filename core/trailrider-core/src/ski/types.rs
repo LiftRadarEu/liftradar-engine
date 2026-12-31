@@ -155,6 +155,9 @@ pub struct SkiRun {
     /// Underground (OpenStreetMap's tunnel=yes on its way).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<bool>,
+    /// The slope in a liftradar resort's details file it is, `<country>/<id>/<item id>`; an area's is the line's along it.
+    #[serde(default, skip_serializing)]
+    pub item: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -175,10 +178,13 @@ pub enum PisteColour {
     Red,
     Black,
     Orange,
+    /// Not a piste but a snow park (fun slopes and boardercross tracks among them), of no difficulty: a resort's on its own.
+    Park,
 }
 
 impl PisteColour {
-    pub const ALL: [PisteColour; 5] = [PisteColour::Green, PisteColour::Blue, PisteColour::Red, PisteColour::Black, PisteColour::Orange];
+    pub const ALL: [PisteColour; 6] =
+        [PisteColour::Green, PisteColour::Blue, PisteColour::Red, PisteColour::Black, PisteColour::Orange, PisteColour::Park];
 
     /// Easiest first.
     pub fn hardness(self) -> usize {
@@ -193,6 +199,7 @@ impl PisteColour {
             PisteColour::Red => "red",
             PisteColour::Black => "black",
             PisteColour::Orange => "orange",
+            PisteColour::Park => "park",
         }
     }
 }
@@ -279,6 +286,20 @@ pub struct Piste {
     /// Through a tunnel, all or some of it (crate::tunnels finds where).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel: Option<PisteTunnel>,
+    /// Open or not (closed, or only in preparation), as ResortView::set_status has it; none where nothing says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<bool>,
+    /// Closed by its own slope's status, in a resort that isn't: a way to a lift can leave it out. Not one in
+    /// preparation, as such a lift is taken too, nor a closed resort's: its pistes are still the way down.
+    /// Only the core's.
+    #[serde(skip)]
+    pub shut: bool,
+    /// The slope in a liftradar resort's details file, `<country>/<id>/<item id>`, for its status, and the resort it
+    /// belongs to. Only the core's: `open` says it.
+    #[serde(skip)]
+    pub item: Option<String>,
+    #[serde(skip)]
+    pub resort: Option<String>,
 }
 
 /// How a piste is known to go through a tunnel.
@@ -459,7 +480,8 @@ impl ColourMetres {
             Some(PisteColour::Red) => &mut self.red,
             Some(PisteColour::Black) => &mut self.black,
             Some(PisteColour::Orange) => &mut self.orange,
-            None => &mut self.off,
+            // No descent is matched to one.
+            Some(PisteColour::Park) | None => &mut self.off,
         } += metres;
     }
 }

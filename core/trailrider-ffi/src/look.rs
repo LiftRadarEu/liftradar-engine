@@ -21,9 +21,3 @@ pub fn number(path: &[&str]) -> f64 {
 pub fn color(path: &[&str]) -> [f64; 3] {
     at(path).as_str().and_then(rgb).unwrap_or_else(|| panic!("look.json: {} is not a #rrggbb color", path.join(".")))
 }
-
-/// A color as 0xAARRGGBB, opaque, as Android's and most platforms' pictures take it.
-pub fn argb([r, g, b]: [f64; 3]) -> u32 {
-    let channel = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u32;
-    0xff00_0000 | (channel(r) << 16) | (channel(g) << 8) | channel(b)
-}

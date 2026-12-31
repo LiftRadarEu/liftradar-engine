@@ -378,6 +378,7 @@ final class MapLabelsView: UIView {
         case "blue": 0x1F6FD1
         case "red": 0xD62828
         case "orange": 0xEF8A00
+        case "park": 0x00A3A8
         default: 0x111111
         }
         return UIColor(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)

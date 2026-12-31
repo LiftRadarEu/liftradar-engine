@@ -3,9 +3,10 @@
 // where pistes overlap the harder one shows, as it does on a piste map.
 
 import type { DayMeta, Piste, PisteColour } from '../animation-api';
+import * as core from '../core/wasm/core.js';
 import { LOOK } from './look.ts';
 
-const ORDER: PisteColour[] = ['green', 'blue', 'red', 'orange', 'black'];
+const ORDER: PisteColour[] = ['green', 'blue', 'red', 'orange', 'black', 'park'];
 
 /**
  * What goes on the picture under the pistes, in the same units: the villages' patches, and over them the
@@ -19,14 +20,75 @@ const VILLAGE_FILL = '#f6f0e6';
 const ROAD_FILL = '#736f69';
 const ROAD_EDGE = '#4e4b47';
 
+/** A shape of the core's (piste_paint.rs), in the picture's pixels: `points` x, y after each other, colours 0xAARRGGBB. */
+type PisteShape = { points: number[]; area: boolean; fill: number; edge: number; edgeWidth: number; fillWidth: number };
+
+/** A picture `size` pixels a side over the square of half-width `half` round (cx, cy), white, and its paths. */
+function picture(cx: number, cy: number, half: number, size: number) {
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  ctx.lineJoin = ctx.lineCap = 'round';
+  const px = size / (2 * half); // pixels per unit
+  const path = (points: [number, number][], close: boolean) => {
+    ctx.beginPath();
+    points.forEach(([x, y], k) => {
+      if (k) ctx.lineTo((x - cx + half) * px, (y - cy + half) * px);
+      else ctx.moveTo((x - cx + half) * px, (y - cy + half) * px);
+    });
+    if (close) ctx.closePath();
+  };
+  return { ctx, px, path };
+}
+
 /**
- * The pistes of `meta` over the square of half-width `half` (in the samples' units) around (cx, cy),
+ * The pistes of a day's `meta` over the square of half-width `half` (in the samples' units) around (cx, cy),
  * `size` pixels wide, north up, as the street map is. `groundScale` turns those units into metres on
- * the ground. `under`: the villages and roads round a resort, painted first. `wide`: the lines this many
- * times as wide as they are, for land so big they would be lost on it. Null when there's nothing.
+ * the ground. Null when there are none.
  */
-export function paintPistes(
-  meta: DayMeta,
+export function paintPistes(meta: DayMeta, cx: number, cy: number, half: number, groundScale: number, size: number) {
+  const pistes = meta.pistes ?? [];
+  if (!pistes.length) return null;
+  const { ctx, px, path } = picture(cx, cy, half, size);
+  const width = (LOOK.pistes.widthM / groundScale) * px;
+  const byColour = (piste: Piste) => ORDER.indexOf(piste.colour);
+  for (const piste of [...pistes].sort((a, b) => byColour(a) - byColour(b))) {
+    const fill = LOOK.pistes[piste.colour];
+    // A stretch shared with a harder piste has that one's colour for its edges, so it carries on.
+    const edge = piste.also ? darker(LOOK.pistes[piste.also], LOOK.pistes.sharedEdge) : darker(fill, LOOK.pistes.edge);
+    const band = piste.also ? 1.3 : 1;
+    if (piste.areas) {
+      for (const ring of piste.areas) {
+        path(ring, true);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = Math.max(1, width * (piste.also ? 0.25 : 0.08));
+        ctx.stroke();
+      }
+    } else if (piste.line) {
+      // A darker band under a narrower fill: the piste with its edges.
+      path(piste.line, false);
+      ctx.strokeStyle = edge;
+      ctx.lineWidth = Math.max(2, width * band);
+      ctx.stroke();
+      ctx.strokeStyle = fill;
+      ctx.lineWidth = Math.max(1, width * 0.84 * (piste.also ? 0.85 : 1));
+      ctx.stroke();
+    }
+  }
+  return { image: ctx.getImageData(0, 0, size, size) };
+}
+
+/**
+ * A resort's pistes and snow parks on its own map, over the square paintPistes takes, as the core shapes them
+ * (piste_paint.rs, the phones' too): in their status, bending, with chevrons the way they go. `under`: the villages and
+ * roads round it, painted first. `wide`: the lines this many times as wide as they are, for land so big they would be
+ * lost on it. Null when there's nothing.
+ */
+export function paintResortPistes(
+  pistes: Piste[],
   cx: number,
   cy: number,
   half: number,
@@ -35,24 +97,8 @@ export function paintPistes(
   under?: UnderPistes,
   wide = 1,
 ) {
-  const pistes = meta.pistes ?? [];
   if (!pistes.length && !under?.villages.length && !under?.roads.length) return null;
-  const canvas = new OffscreenCanvas(size, size);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, size, size);
-  const px = size / (2 * half); // pixels per unit
-  const at = ([x, y]: [number, number]): [number, number] => [(x - cx + half) * px, (y - cy + half) * px];
-  const path = (points: [number, number][], close: boolean) => {
-    ctx.beginPath();
-    points.forEach((p, k) => {
-      if (k) ctx.lineTo(...at(p));
-      else ctx.moveTo(...at(p));
-    });
-    if (close) ctx.closePath();
-  };
-  const width = (LOOK.pistes.widthM / groundScale) * px * wide;
-  ctx.lineJoin = ctx.lineCap = 'round';
+  const { ctx, px, path } = picture(cx, cy, half, size);
   for (const ring of under?.villages ?? []) {
     path(ring, true);
     ctx.fillStyle = ctx.strokeStyle = VILLAGE_FILL;
@@ -70,35 +116,22 @@ export function paintPistes(
     ctx.lineWidth = Math.max(1.5, w);
     ctx.stroke();
   }
-  const byColour = (piste: Piste) => ORDER.indexOf(piste.colour);
-  for (const piste of [...pistes].sort((a, b) => byColour(a) - byColour(b))) {
-    const fill = LOOK.pistes[piste.colour];
-    // A stretch shared with a harder piste has that one's colour for its edges, so it carries on.
-    const edge = piste.also ? darker(LOOK.pistes[piste.also], LOOK.pistes.sharedEdge) : darker(fill, LOOK.pistes.edge);
-    const band = piste.also ? 1.3 : 1;
-    if (piste.areas) {
-      for (const ring of piste.areas) {
-        path(ring, true);
-        ctx.fillStyle = fill;
-        ctx.fill();
-        ctx.strokeStyle = edge;
-        ctx.lineWidth = Math.max(1, width * (piste.also ? 0.25 : 0.08));
-        ctx.stroke();
-        if (wide > 1) {
-          // As much wider as the lines are, in its own colour: a narrow one would be lost beside them.
-          ctx.strokeStyle = fill;
-          ctx.lineWidth = width * (1 - 1 / wide);
-          ctx.stroke();
-        }
-      }
-    } else if (piste.line) {
-      // A darker band under a narrower fill: the piste with its edges.
-      path(piste.line, false);
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = Math.max(2, width * band);
-      ctx.stroke();
-      ctx.strokeStyle = fill;
-      ctx.lineWidth = Math.max(1, width * 0.84 * (piste.also ? 0.85 : 1));
+  const shapes = JSON.parse(core.resortPisteShapes(JSON.stringify(pistes), cx, cy, half, groundScale, size, wide)) as PisteShape[];
+  const css = (argb: number) => `#${(argb & 0xffffff).toString(16).padStart(6, '0')}`;
+  for (const { points, area, fill, edge, edgeWidth, fillWidth } of shapes) {
+    ctx.beginPath();
+    for (let k = 0; k < points.length; k += 2) ctx.lineTo(points[k]!, points[k + 1]!);
+    if (area) {
+      ctx.closePath();
+      ctx.fillStyle = css(fill);
+      ctx.fill();
+    }
+    ctx.strokeStyle = css(edge);
+    ctx.lineWidth = edgeWidth;
+    ctx.stroke();
+    if (!area && (fill !== edge || fillWidth !== edgeWidth)) {
+      ctx.strokeStyle = css(fill);
+      ctx.lineWidth = fillWidth;
       ctx.stroke();
     }
   }

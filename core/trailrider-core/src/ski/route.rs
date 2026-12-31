@@ -4,7 +4,7 @@
 //!
 //! - **The pistes** go the way the map draws them: OpenSkiData's downhill runs are one way, drawn the
 //!   way they're skied. Each is cut where another piste starts, ends or crosses it, and where a lift's
-//!   station is beside it, so the network can turn there.
+//!   station is beside it, so the network can turn there. A closed one can be left out.
 //! - **The lifts** go from their line's first point to its last, as the map has them, and a gondola,
 //!   an aerial tramway or a funicular also back down (they carry people down too). A closed one can be
 //!   left out.
@@ -50,6 +50,8 @@ pub struct NetWay {
     pub colour: PisteColour,
     pub name: Option<String>,
     pub reference: Option<String>,
+    /// Closed, as far as anything says (ski::closed_pistes).
+    pub closed: bool,
 }
 
 /// What a way may take.
@@ -57,7 +59,7 @@ pub struct NetWay {
 pub struct RouteOptions {
     /// The hardest pistes it may ski (freeride's orange never: no off-piste).
     pub hardest: PisteColour,
-    /// Whether it leaves out the lifts said to be closed.
+    /// Whether it leaves out the lifts and pistes said to be closed.
     pub avoid_closed: bool,
 }
 
@@ -196,7 +198,7 @@ fn ski_speed(colour: PisteColour) -> f64 {
         PisteColour::Blue => 5.5,
         PisteColour::Red => 6.5,
         PisteColour::Black => 6.0,
-        PisteColour::Orange => 5.0,
+        PisteColour::Orange | PisteColour::Park => 5.0,
     }
 }
 
@@ -207,7 +209,7 @@ fn easy_weight(colour: PisteColour) -> f64 {
         PisteColour::Blue => 1.2,
         PisteColour::Red => 3.0,
         PisteColour::Black => 8.0,
-        PisteColour::Orange => 20.0,
+        PisteColour::Orange | PisteColour::Park => 20.0,
     }
 }
 
@@ -738,8 +740,11 @@ impl Network {
                 Some(e.time_s + if kind == RouteKind::FewerLifts { LIFT_PENALTY_S } else { 0.0 })
             }
             EdgeWhat::Piste { way } => {
-                let colour = self.ways[way].colour;
-                if colour == PisteColour::Orange || colour.hardness() > options.hardest.hardness() {
+                let NetWay { colour, closed, .. } = self.ways[way];
+                if options.avoid_closed && closed {
+                    return None;
+                }
+                if matches!(colour, PisteColour::Orange | PisteColour::Park) || colour.hardness() > options.hardest.hardness() {
                     return None;
                 }
                 Some(e.time_s * if kind == RouteKind::Easiest { easy_weight(colour) } else { 1.0 })
@@ -925,7 +930,7 @@ mod tests {
     }
 
     fn piste(points: &[(f64, f64)], colour: PisteColour, name: &str) -> NetWay {
-        NetWay { line: line(points), colour, name: Some(name.to_owned()), reference: None }
+        NetWay { line: line(points), colour, name: Some(name.to_owned()), reference: None, closed: false }
     }
 
     fn lift(bottom: (f64, f64), top: (f64, f64), kind: LiftKind, open: Option<bool>) -> NetLift {
@@ -1013,6 +1018,26 @@ mod tests {
         let open_or_not = RouteOptions { hardest: PisteColour::Black, avoid_closed: false };
         let routes = net.routes(RouteStart::LiftTop(2), 2, open_or_not).expect("down the gondola");
         assert_eq!(ridden(&routes[0]), ["down lift 2"]);
+    }
+
+    #[test]
+    fn a_closed_piste_is_left_out_when_asked() {
+        let open = resort();
+        let shut = |names: &[&str]| {
+            let ways = open.ways().iter().map(|w| NetWay { closed: names.contains(&w.name.as_deref().unwrap()), ..w.clone() });
+            Network::build(open.lifts().to_vec(), ways.collect())
+        };
+        let quickest = |net: &Network, start, options| net.routes(start, 1, options).map(|r| ridden(&r[0]));
+        let (top, avoid) = (RouteStart::LiftTop(0), RouteOptions::default());
+        assert_eq!(quickest(&open, top, avoid).unwrap(), ["piste [0]", "piste [2]"]);
+        assert_eq!(quickest(&shut(&["Cross"]), top, avoid).unwrap(), ["piste [0]", "piste [3]"], "round it");
+        assert_eq!(quickest(&shut(&["Cross", "Round"]), top, avoid), Err(RouteError::NoWay));
+        let anyway = RouteOptions { avoid_closed: false, ..avoid };
+        assert_eq!(quickest(&shut(&["Cross"]), top, anyway).unwrap(), ["piste [0]", "piste [2]"]);
+        // Nor from the phone standing on it.
+        let on = RouteStart::At(ground(500.0, 1130.0));
+        assert_eq!(quickest(&open, on, avoid).unwrap(), ["piste [2]"]);
+        assert_eq!(quickest(&shut(&["Cross"]), on, avoid), Err(RouteError::NoWay));
     }
 
     #[test]

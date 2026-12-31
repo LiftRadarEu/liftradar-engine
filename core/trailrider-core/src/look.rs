@@ -4,6 +4,7 @@
 //! Change look.json and build the core again.
 
 use crate::props::{PineLook, PropLook};
+use crate::ski::PisteColour;
 use serde::Deserialize;
 use std::sync::LazyLock;
 
@@ -134,6 +135,35 @@ pub struct RideLand {
 pub struct Pistes {
     /// A piste mapped as a line, painted this wide.
     pub width_m: f64,
+    /// Its edge a little darker than the piste, and on a stretch two share the harder one's colour, this much darker.
+    pub edge: f64,
+    pub shared_edge: f64,
+    #[serde(deserialize_with = "color")]
+    pub green: [f64; 3],
+    #[serde(deserialize_with = "color")]
+    pub blue: [f64; 3],
+    #[serde(deserialize_with = "color")]
+    pub red: [f64; 3],
+    #[serde(deserialize_with = "color")]
+    pub black: [f64; 3],
+    #[serde(deserialize_with = "color")]
+    pub orange: [f64; 3],
+    #[serde(deserialize_with = "color")]
+    pub park: [f64; 3],
+}
+
+impl Pistes {
+    /// A piste's colour on the snow, 0 to 1 each.
+    pub fn colour(&self, colour: PisteColour) -> [f64; 3] {
+        match colour {
+            PisteColour::Green => self.green,
+            PisteColour::Blue => self.blue,
+            PisteColour::Red => self.red,
+            PisteColour::Black => self.black,
+            PisteColour::Orange => self.orange,
+            PisteColour::Park => self.park,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +180,18 @@ pub struct Trail {
 pub fn rgb(hex: &str) -> Option<[f64; 3]> {
     let n = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
     Some([f64::from((n >> 16) & 255) / 255.0, f64::from((n >> 8) & 255) / 255.0, f64::from(n & 255) / 255.0])
+}
+
+/// A color as 0xAARRGGBB, opaque, as Android's and most platforms' pictures take it.
+pub fn argb([r, g, b]: [f64; 3]) -> u32 {
+    let channel = |v: f64| (v * 255.0).round().clamp(0.0, 255.0) as u32;
+    0xff00_0000 | (channel(r) << 16) | (channel(g) << 8) | channel(b)
+}
+
+/// `#rrggbb` as `[r, g, b]`, 0 to 1.
+fn color<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[f64; 3], D::Error> {
+    let hex = String::deserialize(d)?;
+    rgb(&hex).ok_or_else(|| serde::de::Error::custom(format!("{hex} is not a #rrggbb color")))
 }
 
 /// `#rrggbb` as `[r, g, b]` bytes.

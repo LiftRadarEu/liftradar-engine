@@ -3,6 +3,7 @@
 use crate::boundary::{day_of, to_json};
 use serde::Serialize;
 use serde_json::{Map, Value};
+use trailrider_core::piste_paint::Picture;
 use trailrider_core::ski::{self, Descents, LiftRide, Piste, RecognisedLift, Resort, ResortLift, SkiArea, SkiData, SkiLiftOut, SkiRun};
 use wasm_bindgen::prelude::*;
 
@@ -147,10 +148,10 @@ impl SkiTiles {
         Ok(ski::resort_view(&self.data, &place, margin_m).map(|view| to_json(&view)))
     }
 
-    /// `resortView`, each lift with its status from liftradar's details files (`json/<country>/<id>.details.json`:
+    /// `resortView`, each lift and piste with its status from liftradar's details files (`json/<country>/<id>.details.json`:
     /// the resort's and its linked area's members'), and every lift of the resorts in `closed` (`<country>/<id>`,
     /// liftradar's closed ones) closed whatever its file says, as ResortView::set_status reads them (the phones'
-    /// ResortLoader.provideStatus): the lifts' `open`, and a closed lift's cable stands still.
+    /// ResortLoader.provideStatus): the lifts' and pistes' `open`, and a closed lift's cable stands still.
     #[wasm_bindgen(js_name = resortViewWithStatus)]
     pub fn resort_view_with_status(
         &self,
@@ -269,4 +270,14 @@ pub fn piste_run(pistes: &str, info: &str, lines: &[f64], counts: &[u32], k: u32
         .collect();
     let run = ski::piste_run(&pistes, &info, &lines, k as usize);
     Ok(serde_json::json!({ "pieces": run.pieces, "downM": run.down_m }).to_string())
+}
+
+/// A resort's pistes on their own as the shapes to paint over the land (piste_paint::resort_shapes), in this order, as
+/// JSON: PisteShape in pistes.ts. `pistes` as resortView has them (JSON), over the square of half-width `half` round
+/// (`cx`, `cy`), all in their units, `ground_scale` metres each, `size` pixels a side; the lines `wide` times their width.
+#[wasm_bindgen(js_name = resortPisteShapes)]
+pub fn resort_piste_shapes(pistes: &str, cx: f64, cy: f64, half: f64, ground_scale: f64, size: f64, wide: f64) -> Result<String, JsError> {
+    let pistes: Vec<Piste> = serde_json::from_str(pistes).map_err(|e| JsError::new(&e.to_string()))?;
+    let picture = Picture { centre: [cx, cy], half, ground_scale, size };
+    Ok(to_json(&trailrider_core::piste_paint::resort_shapes(&pistes, &picture, wide)))
 }

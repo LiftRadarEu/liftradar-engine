@@ -152,7 +152,17 @@ mod tests {
     }
 
     fn piste(tunnel: Option<PisteTunnel>) -> Piste {
-        Piste { colour: PisteColour::Red, line: Some(vec![[500.0, 100.0], [500.0, 900.0]]), areas: None, also: None, tunnel }
+        Piste {
+            colour: PisteColour::Red,
+            line: Some(vec![[500.0, 100.0], [500.0, 900.0]]),
+            areas: None,
+            also: None,
+            tunnel,
+            open: None,
+            shut: false,
+            item: None,
+            resort: None,
+        }
     }
 
     #[test]

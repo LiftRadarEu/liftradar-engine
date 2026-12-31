@@ -4,7 +4,7 @@
 
 use super::SkiData;
 use super::data::ZOOM;
-use super::geo::Frame;
+use super::geo::{Frame, bounds, inside};
 use super::lift_match::lifts_and_info_of_resort;
 use super::pistes::pistes_of_resort;
 use super::types::{LiftInfo, Piste, PisteInfo, Point2, ResortLift, TwinLift};
@@ -122,16 +122,18 @@ pub struct ResortView {
     pub twins: Vec<TwinLift>,
 }
 
-/// A liftradar resort's details file (`json/<country>/<id>.details.json`), as far as the lifts' statuses go.
+/// A liftradar resort's details file (`json/<country>/<id>.details.json`), as far as the lifts' and slopes' statuses go.
 #[derive(Deserialize)]
 struct Details {
     country: String,
     id: String,
     #[serde(default)]
-    lifts: Vec<DetailsLift>,
+    lifts: Option<Vec<DetailsItem>>,
+    #[serde(default)]
+    slopes: Option<Vec<DetailsItem>>,
 }
 
-/// A lift's status in a details file, as far as it's known.
+/// A lift's or slope's status in a details file, as far as it's known.
 #[derive(Clone, Copy, PartialEq)]
 enum Said {
     Open,
@@ -140,8 +142,10 @@ enum Said {
 }
 
 #[derive(Deserialize)]
-struct DetailsLift {
-    id: String,
+struct DetailsItem {
+    /// One without says nothing, and the rest of the file still counts.
+    #[serde(default)]
+    id: Option<String>,
     #[serde(default)]
     status: Option<String>,
 }
@@ -151,26 +155,27 @@ impl ResortView {
     /// members, whose lifts it may show too), by the item the tiles link it to: open runs, closed doesn't,
     /// and preparation counts as open (the way to a lift takes it) but is marked so (ResortLift::preparation)
     /// where no item of the lift is open. A status it doesn't know, a lift no file lists and a file it can't
-    /// read say nothing. Called again, it starts anew from the files given. As `set_status` with no resort closed.
+    /// read say nothing. A piste goes by its slope's: open is, closed and in preparation aren't. Called again, it starts anew from the files given. As `set_status` with no resort closed.
     pub fn set_details(&mut self, files: &[String]) {
         self.set_status(files, &[]);
     }
 
     /// As `set_details`, and every lift of the resorts `closed` (`<country>/<id>`: those liftradar says are
     /// closed) is closed too, whatever their files say: a lift is closed when every resort it belongs to
-    /// is. A lift of no resort the tiles name goes by its files alone.
+    /// is. So is every piste of theirs. A lift of no resort the tiles name goes by its files alone.
     pub fn set_status(&mut self, files: &[String], closed: &[String]) {
         let mut state = std::collections::HashMap::new();
         for file in files {
             let Ok(details) = serde_json::from_str::<Details>(file) else { continue };
-            for lift in details.lifts {
+            for lift in details.lifts.into_iter().chain(details.slopes).flatten() {
+                let Some(id) = lift.id else { continue };
                 let said = match lift.status.as_deref() {
                     Some("open") => Said::Open,
                     Some("preparation") => Said::Preparation,
                     Some("closed") => Said::Closed,
                     _ => continue,
                 };
-                state.insert(format!("{}/{}/{}", details.country, details.id, lift.id), said);
+                state.insert(format!("{}/{}/{}", details.country, details.id, id), said);
             }
         }
         for lift in &mut self.lifts {
@@ -190,6 +195,12 @@ impl ResortView {
             } else {
                 None
             };
+        }
+        for piste in &mut self.pistes {
+            let resort_closed = piste.resort.as_ref().is_some_and(|r| closed.contains(r));
+            let said = piste.item.as_ref().and_then(|item| state.get(item)).copied();
+            piste.open = if resort_closed { Some(false) } else { said.map(|said| said == Said::Open) };
+            piste.shut = !resort_closed && said == Some(Said::Closed);
         }
     }
 
@@ -234,6 +245,35 @@ pub fn resort_view(data: &SkiData, place: &ResortPlace, margin_m: f64) -> Option
         piste_info,
         twins,
     })
+}
+
+/// Which of a resort's pistes no way to a lift may ski: those shut (Piste::shut), and the lines nothing
+/// says of that lie mostly in a closed one's area, as most lines in an area have no status of their own.
+pub fn closed_pistes(pistes: &[Piste]) -> Vec<bool> {
+    let areas = |of: &dyn Fn(&Piste) -> bool| -> Vec<(&Vec<Point2>, [f64; 4])> {
+        pistes.iter().filter(|p| of(p)).flat_map(|p| p.areas.iter().flatten()).map(|ring| (ring, bounds(ring.iter().copied()))).collect()
+    };
+    let (closed, running) = (areas(&|p| p.shut), areas(&|p| p.open.is_some() && !p.shut));
+    let within = |[x, y]: Point2, areas: &[(&Vec<Point2>, [f64; 4])]| {
+        areas.iter().any(|(ring, [x0, y0, x1, y1])| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1 && inside([x, y], ring))
+    };
+    let mostly_in_closed = |line: &[Point2]| {
+        const PIECES: u32 = 8; // looked at in the middle of each, of every stretch between two points
+        let (mut length, mut in_closed) = (0.0, 0.0);
+        for w in line.windows(2) {
+            let piece = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]) / f64::from(PIECES);
+            for k in 0..PIECES {
+                let t = (f64::from(k) + 0.5) / f64::from(PIECES);
+                let p = [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
+                length += piece;
+                if within(p, &closed) && !within(p, &running) {
+                    in_closed += piece;
+                }
+            }
+        }
+        in_closed > length / 2.0
+    };
+    pistes.iter().map(|p| p.shut || (p.open.is_none() && !closed.is_empty() && p.line.as_deref().is_some_and(mostly_in_closed))).collect()
 }
 
 #[cfg(test)]
@@ -354,5 +394,71 @@ mod tests {
         v.set_status(&[details.into()], &[]);
         let open: Vec<Option<bool>> = v.lifts.iter().map(|l| l.open).collect();
         assert_eq!(open, [Some(true), None, Some(true), None]);
+    }
+
+    #[test]
+    fn a_piste_goes_by_its_slope_and_a_park_is_drawn_though_it_has_no_difficulty() {
+        let square = r#"{"features": [{"properties": {"id": "at/a", "name": "A"}, "geometry": {"type": "Polygon",
+            "coordinates": [[[11.0, 47.0], [11.02, 47.0], [11.02, 47.02], [11.0, 47.0]]]}}]}"#;
+        let run = |uses: &str, more: &str| format!(r#"{{"uses": {uses}, "lr": "at/a", "c": [[11.0, 47.02], [11.0, 47.0]]{more}}}"#);
+        let runs = [
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S1""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S2""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy", "item": "at/a/S3""#),
+            run(r#"["downhill"]"#, r#", "difficulty": "easy""#),
+            run(r#"["snow_park"]"#, r#", "name": "Betterpark""#),
+            run(r#"["downhill", "snow_park"]"#, r#", "difficulty": "intermediate""#),
+            run(r#"["nordic"]"#, ""),
+        ];
+        let tile = format!(r#"{{"v": 1, "areas": [], "lifts": [], "runs": [{}]}}"#, runs.join(", "));
+        let data = SkiData::merge("", &[Some(tile.as_str())]).unwrap();
+        let mut v = resort_view(&data, &find_resort(square, "at/a").unwrap().unwrap(), 500.0).unwrap();
+        use crate::ski::PisteColour::{Blue, Park, Red};
+        assert_eq!(v.pistes.iter().map(|p| p.colour).collect::<Vec<_>>(), [Blue, Blue, Blue, Blue, Park, Red]);
+        // A file with no list of lifts (null) still says of its slopes.
+        let details = r#"{"country": "at", "id": "a", "lifts": null, "slopes": [
+            {"id": "S1", "status": "open"}, {"id": "S2", "status": "closed"}, {"id": "S3", "status": "preparation"},
+            {"id": null, "status": "open"}]}"#;
+        v.set_details(&[details.into()]);
+        let open = |v: &ResortView| v.pistes.iter().map(|p| p.open).collect::<Vec<_>>();
+        assert_eq!(open(&v), [Some(true), Some(false), Some(false), None, None, None]);
+        assert_eq!(closed_pistes(&v.pistes), [false, true, false, false, false, false]);
+        v.set_status(&[details.into()], &["at/a".into()]);
+        assert_eq!(open(&v), [Some(false); 6]);
+        assert_eq!(closed_pistes(&v.pistes), [false; 6], "a closed resort's are still the way down");
+        v.set_details(&[]);
+        assert_eq!(open(&v), [None; 6]);
+    }
+
+    #[test]
+    fn a_line_with_no_status_is_closed_with_the_area_it_is_in() {
+        let line = |points: &[Point2], open| Piste {
+            colour: crate::ski::PisteColour::Blue,
+            line: Some(points.to_vec()),
+            areas: None,
+            also: None,
+            tunnel: None,
+            open,
+            shut: false,
+            item: None,
+            resort: None,
+        };
+        let area = |x: f64, open| Piste {
+            line: None,
+            areas: Some(vec![vec![[x, 0.0], [x + 100.0, 0.0], [x + 100.0, 1000.0], [x, 1000.0], [x, 0.0]]]),
+            ..line(&[], open)
+        };
+        let pistes = [
+            Piste { shut: true, ..area(0.0, Some(false)) },
+            area(200.0, Some(true)),
+            area(400.0, Some(false)), // in preparation
+            line(&[[50.0, 0.0], [50.0, 900.0]], None),
+            line(&[[250.0, 0.0], [250.0, 900.0]], None),
+            line(&[[450.0, 0.0], [450.0, 900.0]], None),
+            // Only across it, and in it but said to be open.
+            line(&[[-500.0, 500.0], [180.0, 500.0]], None),
+            line(&[[60.0, 0.0], [60.0, 900.0]], Some(true)),
+        ];
+        assert_eq!(closed_pistes(&pistes), [true, false, false, true, false, false, false, false]);
     }
 }

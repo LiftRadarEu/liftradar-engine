@@ -36,8 +36,8 @@ export interface DayMeta {
   pistes?: Piste[];
 }
 
-/** A piste's colour on the signs: its difficulty in its country's convention (orange: freeride). */
-export type PisteColour = 'green' | 'blue' | 'red' | 'black' | 'orange';
+/** A piste's colour on the signs: its difficulty in its country's convention (orange: freeride; park: a snow park, not a piste). */
+export type PisteColour = 'green' | 'blue' | 'red' | 'black' | 'orange' | 'park';
 
 /**
  * A downhill piste, in the samples' units (local mercator metres from `origin`): a line along it, or
@@ -49,6 +49,8 @@ export interface Piste {
   also?: PisteColour;
   line?: [number, number][];
   areas?: [number, number][][];
+  /** A resort's on its own: open, or not (closed, or only in preparation); unset where its details file doesn't say. */
+  open?: boolean;
 }
 
 /** The kinds of lift the engine has models for. */
@@ -82,6 +84,9 @@ export interface ResortLift extends LiftFacts {
   path?: [number, number][];
   /** Where only some of its track is underground: from and to along it, 0 to 1. */
   under?: [number, number][];
+  /** A resort's on its own: running or not, and running only as in preparation; unset where its details file doesn't say. */
+  open?: boolean;
+  preparation?: boolean;
 }
 
 /** A ride on a lift found on the map: its samples, the lift's kind, and the lift itself. */

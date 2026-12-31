@@ -19,7 +19,7 @@ const icon = (type?: string) => {
   return Object.entries(ICONS).find(([k]) => k.endsWith(`/${file}.svg`))?.[1] ?? '';
 };
 // The pistes' colours on the signs, as the apps have them.
-const PISTE = { green: '#2E9E3F', blue: '#1F6FD1', red: '#D62828', black: '#1A1A1A', orange: '#EF8A00' } as const;
+const PISTE = { green: '#2E9E3F', blue: '#1F6FD1', red: '#D62828', black: '#1A1A1A', orange: '#EF8A00', park: '#00A3A8' } as const;
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const RESORTS: [string, string][] = [
