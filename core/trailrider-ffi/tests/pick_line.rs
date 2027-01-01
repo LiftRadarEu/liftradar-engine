@@ -71,6 +71,19 @@ fn a_lift_the_scene_draws_as_one_with_its_twin_marks_that_one_with_its_own_card(
 }
 
 #[test]
+fn a_lift_says_whether_it_has_a_bubble_and_heated_seats() {
+    let scene = resort("at/hintertux", &[]);
+    scene.frame(1.0 / 30.0, 400.0, 800.0);
+    let comfort = |name: &str| {
+        let lift = scene.pick_line(PickedKind::Lift, lines("lifts", name), 0.0).expect("the lift");
+        (lift.seats, lift.bubble, lift.heating)
+    };
+    assert_eq!(comfort("Tuxerjoch"), (Some(4), true, true));
+    // The map says it has neither.
+    assert_eq!(comfort("Gletscherbus 3"), (Some(24), false, false));
+}
+
+#[test]
 fn a_line_along_nothing_of_its_kind_picks_nothing() {
     let scene = resort("at/hintertux", &[]);
     scene.frame(1.0 / 30.0, 400.0, 800.0);

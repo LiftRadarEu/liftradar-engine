@@ -63,6 +63,9 @@ pub(super) struct TileLift {
     pub duration: Option<f64>,
     #[serde(default)]
     pub bubble: Option<bool>,
+    /// Heated seats.
+    #[serde(default)]
+    pub heating: Option<bool>,
     /// Underground, or (a magic carpet) under a gallery.
     #[serde(default)]
     pub tunnel: Option<bool>,
@@ -87,6 +90,7 @@ pub struct SkiLift {
     pub capacity: Option<f64>,
     pub duration: Option<f64>,
     pub bubble: Option<bool>,
+    pub heating: Option<bool>,
     pub tunnel: Option<bool>,
 }
 
@@ -124,6 +128,8 @@ pub struct SkiLiftOut<'a> {
     pub duration: &'a Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bubble: &'a Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heating: &'a Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tunnel: &'a Option<bool>,
 }
@@ -313,7 +319,7 @@ pub enum PisteTunnel {
 }
 
 /// What the map says a lift is, beyond the kind the engine draws it as: OpenSkiData's type, its
-/// seats, whether it has a bubble or runs in a tunnel, and its speed. Unset where the map doesn't say.
+/// seats, whether it has a bubble, heated seats or runs in a tunnel, and its speed. Unset where the map doesn't say.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiftFacts {
     /// chair_lift, gondola, cable_car, platter, magic_carpet, funicular…
@@ -323,6 +329,9 @@ pub struct LiftFacts {
     pub seats: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bubble: bool,
+    /// Heated seats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub heating: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tunnel: bool,
     /// Metres a second along it: its length (with the climb) over the map's ride time.

@@ -147,6 +147,7 @@ impl SkiData {
                     capacity: lift.capacity,
                     duration: lift.duration,
                     bubble: lift.bubble,
+                    heating: lift.heating,
                     tunnel: lift.tunnel,
                 });
             }

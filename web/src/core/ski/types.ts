@@ -35,6 +35,8 @@ export interface SkiLift {
   /** The ride, in seconds. */
   duration?: number;
   bubble?: boolean;
+  /** Heated seats. */
+  heating?: boolean;
   tunnel?: boolean;
 }
 

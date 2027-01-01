@@ -92,6 +92,7 @@ fn lift_out<'a>(data: &'a SkiData, k: usize) -> SkiLiftOut<'a> {
         capacity: &lift.capacity,
         duration: &lift.duration,
         bubble: &lift.bubble,
+        heating: &lift.heating,
         tunnel: &lift.tunnel,
     }
 }

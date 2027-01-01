@@ -73,7 +73,8 @@ export interface MountOptions {
 
 /**
  * What was clicked, and where on the canvas (CSS pixels). A lift: OpenSkiData's `type` (chair_lift,
- * gondola…), seats and capacity (people an hour), whether in a tunnel, its name and number (`ref`),
+ * gondola…), seats and capacity (people an hour), `bubble` (a weather bubble) and `heating`
+ * (heated seats) only when the map's tags have them (on a gondola a bubble says nothing, nor heating on a carpet), whether in a tunnel, its name and number (`ref`),
  * length with the climb and the climb in metres, and the ride time in seconds, where the map has them.
  * A piste: its colour on the signs (green, blue, red, black, orange; park for a snow park), name, number, OpenSkiData's
  * `difficulty` (and colour convention `conv`, when not Europe's), and length in metres when it's a line.
@@ -86,6 +87,8 @@ export type Picked = { x: number; y: number } & (
       preparation?: boolean;
       type?: string;
       seats?: number;
+      bubble?: boolean;
+      heating?: boolean;
       capacity?: number;
       tunnel?: boolean;
       name?: string;

@@ -463,7 +463,7 @@ fn push_new(list: &mut Vec<String>, value: Option<&String>) {
     }
 }
 
-/// What the map says of a lift: its type, seats, bubble, tunnel, and its speed from the ride time,
+/// What the map says of a lift: its type, seats, bubble, heating, tunnel, and its speed from the ride time,
 /// over its whole line and climb (a speed out of SPEEDS is left out, as a mistake on the map).
 fn facts_of(lift: &SkiLift, frame: &Frame) -> LiftFacts {
     let length = length_of(&lift.c, frame);
@@ -472,6 +472,7 @@ fn facts_of(lift: &SkiLift, frame: &Frame) -> LiftFacts {
         lift_type: lift.kind.clone(),
         seats: lift.occupancy.filter(|&n| n > 0),
         bubble: lift.bubble.unwrap_or(false),
+        heating: lift.heating.unwrap_or(false),
         tunnel: lift.tunnel.unwrap_or(false),
         speed,
         capacity: lift.capacity.filter(|&c| c > 0.0),

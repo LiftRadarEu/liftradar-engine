@@ -72,12 +72,23 @@ export interface MountOptions {
 
 /**
  * What was clicked, where on the canvas (CSS pixels): a lift, with OpenSkiData's `type`, its seats
- * and capacity (people an hour) when the map has them, and its LiftInfo; or a piste, with its
+ * and capacity (people an hour) when the map has them, `bubble` and `heating` (heated seats) only when its tags
+ * have them (on a gondola a bubble says nothing, nor heating on a carpet), and its LiftInfo; or a piste, with its
  * colour on the signs (`park` for a snow park) and its PisteInfo. `open` and `preparation` (a lift's, open only as in
  * preparation) as the details files say; unset where they don't.
  */
 export type Picked = { x: number; y: number } & (
-  | ({ kind: 'lift'; type?: string; seats?: number; capacity?: number; tunnel?: boolean; open?: boolean; preparation?: boolean } & LiftInfo)
+  | ({
+      kind: 'lift';
+      type?: string;
+      seats?: number;
+      bubble?: boolean;
+      heating?: boolean;
+      capacity?: number;
+      tunnel?: boolean;
+      open?: boolean;
+      preparation?: boolean;
+    } & LiftInfo)
   | ({ kind: 'piste'; colour: string; open?: boolean } & PisteInfo)
 );
 
@@ -146,9 +157,10 @@ export function mountResort(canvas: HTMLCanvasElement, options: MountOptions): M
         const { colour, open } = picked;
         return options.onPick({ kind: 'piste', colour, ...(open === undefined ? {} : { open }), ...picked.info, x, y });
       }
-      const { type, seats, capacity, tunnel, open, preparation } = picked.lift;
+      const { type, seats, bubble, heating, capacity, tunnel, open, preparation } = picked.lift;
       const status = { ...(open === undefined ? {} : { open }), ...(preparation ? { preparation } : {}) };
-      options.onPick({ kind: 'lift', type, seats, capacity, tunnel, ...status, ...picked.info, x, y });
+      const comfort = { ...(bubble ? { bubble } : {}), ...(heating ? { heating } : {}) };
+      options.onPick({ kind: 'lift', type, seats, ...comfort, capacity, tunnel, ...status, ...picked.info, x, y });
     },
   });
   return {
