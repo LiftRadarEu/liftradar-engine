@@ -113,6 +113,9 @@ pub struct AlpineInfo {
     pub quality: AlpineQuality,
     /// Half the land's side, metres; its points a side and metres between them are the scene's `terrain`.
     pub half_m: f32,
+    /// Half the land there is, metres, east and south: all of it, or a rectangle in its middle for an elongated resort.
+    pub cut_east_m: f32,
+    pub cut_south_m: f32,
     /// Its highest point, for the shadows.
     pub top: f32,
     /// The height the trees' y are over.
@@ -183,6 +186,8 @@ impl AlpineMap {
         AlpineInfo {
             quality: self.land.quality.into(),
             half_m: self.land.half_m as f32,
+            cut_east_m: self.land.cut_m[0] as f32,
+            cut_south_m: self.land.cut_m[1] as f32,
             top: self.land.near.range().1,
             tree_base: self.forest.base as f32,
             tree_scale: self.forest.scale as f32,

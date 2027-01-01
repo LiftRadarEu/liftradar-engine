@@ -51,8 +51,9 @@ pub struct Piece {
     pub radius: f64,
 }
 
-/// A square cut in pieces; those wholly inside `hole` metres of the middle left out.
-pub fn pieces(Square { n, heights }: &Square, half: f64, hole: f64) -> Vec<Piece> {
+/// A square cut in pieces; those wholly outside `cut` (half of it each way, east and south) left out, and those wholly
+/// inside `hole` metres of the middle.
+pub fn pieces(Square { n, heights }: &Square, half: f64, cut: [f64; 2], hole: f64) -> Vec<Piece> {
     let n = *n;
     let step = (2.0 * half) / (n as f64 - 1.0);
     let mut out = Vec::new();
@@ -60,7 +61,8 @@ pub fn pieces(Square { n, heights }: &Square, half: f64, hole: f64) -> Vec<Piece
         for col in (0..n - 1).step_by(CHUNK) {
             let (x0, z0) = (col as f64 * step - half, row as f64 * step - half);
             let (x1, z1) = (half.min(x0 + CHUNK as f64 * step), half.min(z0 + CHUNK as f64 * step));
-            if (-x0).max(x1).max(-z0).max(z1) < hole {
+            let outside = x0.max(-x1) >= cut[0] || z0.max(-z1) >= cut[1];
+            if outside || (-x0).max(x1).max(-z0).max(z1) < hole {
                 continue;
             }
             let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -153,14 +155,14 @@ pub struct Seen {
 
 impl LandView {
     pub fn new(land: &AlpineLand) -> LandView {
-        let ground = |square: &Square, half: f64, hole: f64| Ground {
-            pieces: pieces(square, half, hole),
+        let ground = |square: &Square, half: f64, cut: [f64; 2], hole: f64| Ground {
+            pieces: pieces(square, half, cut, hole),
             step: (2.0 * half) / (square.n as f64 - 1.0),
         };
         LandView {
             tier: land.tier,
-            near: ground(&land.near, land.half_m, 0.0),
-            far: land.round.as_ref().map(|r| ground(&r.heights, r.half_m, land.half_m)),
+            near: ground(&land.near, land.half_m, land.cut_m, 0.0),
+            far: land.round.as_ref().map(|r| ground(&r.heights, r.half_m, [r.half_m; 2], land.half_m)),
         }
     }
 
@@ -240,9 +242,11 @@ mod tests {
     #[test]
     fn the_pieces_cover_the_square_once_the_nearest_the_finest() {
         let land = flat(201);
-        let all = pieces(&land, 1000.0, 0.0);
+        let all = pieces(&land, 1000.0, [1000.0; 2], 0.0);
         assert_eq!(all.len(), 16);
-        assert_eq!(pieces(&land, 1000.0, 700.0).len(), 15, "a hole in the middle, as big as one");
+        assert_eq!(pieces(&land, 1000.0, [1000.0; 2], 700.0).len(), 15, "a hole in the middle, as big as one");
+        let strip = pieces(&land, 1000.0, [1000.0, 300.0], 0.0);
+        assert!(strip.len() == 8 && strip.iter().all(|p| p.row == 64 || p.row == 128), "the rows a strip is in: {strip:?}");
         let tier = crate::alpine::Quality::Low.tier();
         let view = LandView { tier: Tier { lod_m: 300.0, ..tier }, near: Ground { pieces: all, step: 20.0 }, far: None };
         let camera = View { target: [0.0; 3], distance: 3000.0, yaw: 0.0, pitch: 1.2 };

@@ -9,7 +9,8 @@ struct AlpineParams {
   hazeM: f32,
   treeBase: f32, // the height the trees' y are over
   treeScale: f32, // how many times larger than life the trees are: over a ski day, beside its rider; 1 over a resort
-  cut: f32, // 1 for the resort's square alone, melting into the sky at its edges; 0 with the mountains round it
+  cut: f32, // 1 for the resort's land alone, melting into the sky at its edges; 0 with the mountains round it
+  cutM: vec2f, // half of that land, east and south: the whole square, or a rectangle for an elongated resort
 }
 
 @group(1) @binding(0) var<uniform> alpine: AlpineParams;
@@ -54,10 +55,11 @@ fn unpacked(slope: vec2f) -> vec3f {
   return normalize(vec3f(slope.x, sqrt(max(1.0 - dot(slope, slope), 0.01)), slope.y));
 }
 
-/// How far into the sky the edge of a cut-out square is, as terrain.wgsl's own: 0 the land, 1 nothing left of it.
+/// How far into the sky the edge of the land cut out is, as terrain.wgsl's own: 0 the land, 1 nothing left of it.
 fn rimOf(xz: vec2f) -> f32 {
-  let edge = max(abs(xz.x), abs(xz.y)) / (2.0 * alpine.halfM);
-  return alpine.cut * smoothstep(0.5 - SHADING_EDGE_HAZE, 0.5 - 0.01, edge);
+  let inside = alpine.cutM - abs(xz);
+  let edge = min(inside.x, inside.y) / (2.0 * min(alpine.cutM.x, alpine.cutM.y));
+  return alpine.cut * (1.0 - smoothstep(0.01, SHADING_EDGE_HAZE, edge));
 }
 
 /// The air between the camera and the land: thicker down in the valleys, blue against the sky.

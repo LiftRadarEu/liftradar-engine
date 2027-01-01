@@ -112,6 +112,7 @@ final class AlpineLayer {
         params.treeBase = info.treeBase
         params.treeScale = info.treeScale
         params.cut = 1
+        params.cutM = SIMD2(info.cutEastM, info.cutSouthM)
     }
 
     /// Binds what `shadowPipeline` reads, for a light map `size` texels a side.
@@ -127,6 +128,7 @@ final class AlpineLayer {
         u.size = Float(size)
         u.top = info.top
         u.startM = spacing
+        u.reachM = SIMD2(info.cutEastM, info.cutSouthM)
         u.setFragment(pass, Slot.shadow)
         pass.setFragmentTexture(heights, index: Slot.nearHeights)
         pass.setFragmentTexture(nothingFar, index: Slot.farHeights)

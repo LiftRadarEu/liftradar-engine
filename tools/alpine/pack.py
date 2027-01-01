@@ -8,6 +8,10 @@ heights-5/-10/-20.gz   the resort's square, metres between points (a viewer take
 cover-10/-20.gz        near: forest, bare ground, ice, water, 0-255 each (ESA WorldCover)
 meta.json              the frame, every file's name, size and points a side, and the credits
 
+An elongated resort's has cutheights-5/-10/-20.gz and cutcover-10/-20.gz too: the same squares, but only the rectangle the
+viewer draws of them (meta.json's cutM), the rest as it is at its edge, which packs to nothing. Engines before them take the
+whole squares.
+
 A file's name ends in a hash of what's in it (heights-10.1a2b3c4d.gz), so it can be cached for good: only meta.json changes.
 
 With --horizon, the mountains round it too, FAR_KM across, and a wider square: far-60/-120.gz, farcover-60/-120.gz.
@@ -35,6 +39,8 @@ MARGIN_M = 800  # land round the outline, at least: look.json's resort.marginM
 HORIZON_MARGIN_M = 2500  # ...with --horizon
 FAR_KM = 64
 MOVED_M = 300  # a side of the outline's box further than this from the pack's: made again
+BESIDE_M = 2500  # land beside an elongated resort's outline, at least; this and NARROW as the core's alpine/pack.rs
+NARROW = 0.75  # a rectangle this much narrower than the square, or more, is cut
 WIDE_M = 9000  # half a side; wider than this, no 5 m heights
 OUTLINES = "https://tiles.liftradar.eu/ski/v1/resorts.geojson"
 DEM = "https://download.mapterhorn.com/{name}.pmtiles"
@@ -55,6 +61,7 @@ FAULTS = [
     ((11.25162, 45.94707), (11.25744, 45.94648), 75),  # a wedge, 100 m: Lavarone
     ((6.13427, 44.97133), (6.13427, 44.97133), 130),  # a block, 490 m: Les 2 Alpes
 ]
+GROUPS = ("heights", "cover", "cutHeights", "cutCover", "far", "farCover")
 CREDITS = [
     {"text": "Mapterhorn", "url": "https://mapterhorn.com/attribution"},
     {"text": "© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium",
@@ -106,6 +113,14 @@ def frame(resort):
     scale = math.cos(math.radians((s + n) / 2)) * EARTH
     (x0, y0), (x1, y1) = merc(w, n), merc(e, s)
     return (w, s, e, n), ((x0 + x1) / 2, (y0 + y1) / 2), scale, max(x1 - x0, y1 - y0) / 2 * scale
+
+
+def cut_round(around, scale, half):
+    """How much of the square the viewer draws: half of it each way, metres, east and south. The core's alpine/pack.rs has the same."""
+    w, s, e, n = around
+    (x0, y0), (x1, y1) = merc(w, n), merc(e, s)
+    cuts = (math.ceil((side / 2 * scale + BESIDE_M) / 40) * 40 for side in (x1 - x0, y1 - y0))
+    return [cut if cut <= half * NARROW else half for cut in cuts]
 
 
 class Archive:
@@ -302,6 +317,15 @@ def cover(centre, scale, half, n):
     return out
 
 
+def cut_out(a, half, cut, rest=None):
+    """The last two axes' square `a` with only `cut` of it, and outside it `rest`, or as it is at its edge."""
+    n = a.shape[-1]
+    (c0, c1), (r0, r1) = ((out, n - 1 - out) for out in (round((half - c) / (2 * half) * (n - 1)) for c in cut))
+    kept = a[..., r0:r1 + 1, c0:c1 + 1]
+    around = [(0, 0)] * (a.ndim - 2) + [(r0, n - 1 - r1), (c0, n - 1 - c1)]
+    return np.pad(kept, around, mode="edge") if rest is None else np.pad(kept, around, constant_values=rest)
+
+
 def write_pack(path, data):
     """Writes `data` as `path`, its hash in the name, in place of the file's older versions."""
     path = path.with_name(f"{path.stem}.{hashlib.sha256(data).hexdigest()[:8]}.gz")
@@ -351,19 +375,27 @@ def build(resort, folder, horizon=False):
     meta["heights"] = {str(s): write_heights(out / f"heights-{s}.gz", h) for s, h in smooth.items()}
     near = cover(centre, scale, half, 2 * half // 10 + 1)
     meta["cover"] = {"10": write_cover(out / "cover-10.gz", near), "20": write_cover(out / "cover-20.gz", near[:, ::2, ::2])}
+    cut = cut_round(around, scale, half)
+    if not horizon and min(cut) < half:
+        print(f"  cut to {2 * cut[0] / 1000:.1f} by {2 * cut[1] / 1000:.1f} km")
+        meta["cutM"] = cut
+        meta["cutHeights"] = {str(s): write_heights(out / f"cutheights-{s}.gz", cut_out(h, half, cut)) for s, h in smooth.items()}
+        cover_cut = cut_out(near, half, cut, 0)
+        meta["cutCover"] = {"10": write_cover(out / "cutcover-10.gz", cover_cut),
+                            "20": write_cover(out / "cutcover-20.gz", cover_cut[:, ::2, ::2])}
     wide = None
     if horizon:
         meta["farHalfM"] = FAR_KM * 500
         wide = add_horizon(out, meta, centre, scale)
     (out / "meta.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False))
     # An earlier pack's files, under their old hashes.
-    named = {x["file"] for group in ("heights", "cover", "far", "farCover") for x in meta.get(group, {}).values()}
+    named = {x["file"] for group in GROUPS for x in meta.get(group, {}).values()}
     for old in out.glob("*.gz"):
         if old.name not in named:
             old.unlink()
     for k, name in enumerate(["forest", "bare", "ice", "water"]):
         print(f"  {name}: {near[k].mean():.0%} near" + (f", {wide[k].mean():.0%} far" if horizon else ""))
-    for group in ("heights", "cover", "far", "farCover"):
+    for group in GROUPS:
         print(f"  {group}:", {k: f"{v['bytes'] / 1e6:.2f} MB" for k, v in meta.get(group, {}).items()})
 
 
@@ -385,8 +417,12 @@ def up_to_date(resort, folder):
     meta = pathlib.Path(folder) / resort / "meta.json"
     if not meta.exists():
         return False
-    was = json.loads(meta.read_text()).get("box")
+    meta = json.loads(meta.read_text())
+    was = meta.get("box")
     (w, s, e, n), _, scale, _ = frame(resort)
+    # An elongated resort's from before they were cut.
+    if was and "farHalfM" not in meta and "cutM" not in meta and min(cut_round(was, scale, meta["halfM"])) < meta["halfM"]:
+        return False
     return bool(was) and all(abs(a - b) / 360 * k < MOVED_M for a, b, k in zip(was, (w, s, e, n), (scale, EARTH, scale, EARTH)))
 
 

@@ -23,12 +23,15 @@ pub struct TerrainLooking {
 
 #[wasm_bindgen]
 impl TerrainLooking {
+    /// `cut_m`: only so much of the square, half of it each way, east and south; all of it without.
     #[wasm_bindgen(constructor)]
-    pub fn new(heights: Vec<f32>, n: usize, size_m: f64, trees: &[f64], reach_m: Option<f64>) -> Result<TerrainLooking, JsError> {
+    pub fn new(heights: Vec<f32>, n: usize, size_m: f64, trees: &[f64], cut_m: Option<Vec<f64>>) -> Result<TerrainLooking, JsError> {
         if n < 2 || heights.len() != n * n {
             return Err(JsError::new("n by n heights"));
         }
-        Ok(TerrainLooking { heights, looking: Looking::new(n, size_m, trees.as_chunks::<2>().0, reach_m) })
+        let looking = Looking::new(n, size_m, trees.as_chunks::<2>().0, None);
+        let cut = cut_m.and_then(|cut| <[f64; 2]>::try_from(cut).ok());
+        Ok(TerrainLooking { heights, looking: if let Some(cut) = cut { looking.within(cut) } else { looking } })
     }
 
     /// The next `count` rows; whether that was the last.

@@ -70,6 +70,7 @@ internal class AlpineLayer(private val map: AlpineMap) {
         params.treeBase = info.treeBase
         params.treeScale = info.treeScale
         params.cut = 1f
+        params.cutM(floatArrayOf(info.cutEastM, info.cutSouthM))
         yield(Unit)
 
         // The slopes, read through their levels; their rows are two bytes a texel, so not always whole words.
@@ -123,6 +124,7 @@ internal class AlpineLayer(private val map: AlpineMap) {
         shadowParams.size = size.toFloat()
         shadowParams.top = info.top
         shadowParams.startM = spacing
+        shadowParams.reachM(floatArrayOf(info.cutEastM, info.cutSouthM))
         shadowBuffer.write(shadowParams.floats)
         shadow.use()
         shadow.block(GeneratedShaders.AlpineShadow.BLOCK_SHADOW, 0, shadowBuffer)

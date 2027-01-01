@@ -11,6 +11,7 @@ struct AlpineShadowParams {
   size: f32, // texels a side
   top: f32, // the highest height
   startM: f32, // the ray's first step
+  reachM: vec2f, // half the land there is to cast a shadow, east and south
 }
 @group(0) @binding(0) var<uniform> shadow: AlpineShadowParams;
 @group(0) @binding(1) var nearHeights: texture_2d<f32>;
@@ -42,7 +43,7 @@ fn shadowFragment(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var t = shadow.startM * (0.6 + 0.4 * jitter);
   for (var i = 0; i < 170; i++) {
     let p = start + shadow.sunDir * t;
-    if (max(abs(p.x), abs(p.z)) > shadow.farHalf || p.y > shadow.top) {
+    if (any(abs(p.xz) > shadow.reachM) || p.y > shadow.top) {
       break;
     }
     light = min(light, 0.5 + 30.0 * (p.y - heightAt(p.xz)) / t);

@@ -35,7 +35,7 @@ use trailrider_core::plan::DayPlan;
 use trailrider_core::props::{PisteTest, Prop, scatter_pines, scatter_props};
 use trailrider_core::ski::{LiftFacts, LiftInfo, LiftKind, Piste, PisteColour, PisteInfo, ResortView, piste_run};
 use trailrider_core::sun::{sun_light, sun_position};
-use trailrider_core::terrain_look::terrain_look;
+use trailrider_core::terrain_look::{Looking, terrain_look};
 use trailrider_core::towns::{self, EateryAt, EateryKind, PlaceClass, PlaceLabel, Road, Villages};
 use trailrider_core::{Activity, Day, DayKind, DayMeta};
 
@@ -442,7 +442,7 @@ struct ResortFrame {
     /// The land's half width, local units, for the picked piste's mask over it.
     half: f64,
     /// On its terrain pack: the camera keeps to its land.
-    alpine: bool,
+    cut_m: Option<[f64; 2]>,
     /// What a tap can pick, in the scene: each lift's line a little over the ground, each piste's line or
     /// outer ring on it, with what the map says of them.
     lift_lines: Vec<Vec<[f64; 3]>>,
@@ -2013,8 +2013,9 @@ impl Scene {
             view.pistes.iter().flat_map(|p| p.line.iter().chain(p.areas.iter().flatten())).map(on_ground).collect();
         let eateries = huts::along_pistes(eateries, &lines, &stations);
         let ground_at = |[x, z]: [f64; 2]| grid.at(cx + x / ground_scale, cy + z / ground_scale);
-        let ends = if alpine.is_some() { half_m * HOUSES_TO } else { f64::INFINITY };
-        let stands = |x: f64, z: f64| x.abs().max(z.abs()) < ends;
+        let cut_m = alpine.as_ref().map_or([half_m; 2], |a| a.cut_m);
+        let on_alpine = alpine.is_some();
+        let stands = |x: f64, z: f64| !on_alpine || (x.abs() < cut_m[0] * HOUSES_TO && z.abs() < cut_m[1] * HOUSES_TO);
         let houses: Vec<_> = villages.houses.iter().filter(|h| stands(h.x, h.z)).collect();
         // A house's foot on the land: its ground metres from the middle, in local units for the grid.
         let house_feet: Vec<[f64; 3]> =
@@ -2065,7 +2066,9 @@ impl Scene {
         }
         let terrain_look = (world == World::Realistic).then(|| {
             let trees: Vec<[f64; 2]> = pines.iter().map(|p| [p.foot[0], p.foot[2]]).collect();
-            terrain_look(&grid.heights, n, 2.0 * half_m, &trees, None)
+            let mut looking = Looking::new(n, 2.0 * half_m, &trees, None).within(cut_m);
+            looking.rows(&grid.heights, n);
+            looking.out
         });
         let layers = layers
             .into_iter()
@@ -2088,6 +2091,7 @@ impl Scene {
         });
         let place_labels: Vec<MapLabel> = labels
             .iter()
+            .filter(|l| stands(l.x, l.z))
             .map(|l| {
                 let (rank, reach) = match l.class {
                     PlaceClass::Hamlet => (0.0, 0.8),
@@ -2247,7 +2251,7 @@ impl Scene {
             turn: look::number(&["resort", "turnsPerMinute"]) * 2.0 * PI / 60.0,
             tree_m: r.tree_m,
             half,
-            alpine: alpine.is_some(),
+            cut_m: alpine.as_ref().map(|_| cut_m),
             piste_shapes: view.pistes.clone(),
             piste_infos: view.piste_info.clone(),
             square,
@@ -2379,8 +2383,8 @@ impl Scene {
                 live.fly = None;
             }
         }
-        if r.alpine {
-            keep_on_land(&mut live.cam, r, dt, live.fly.is_some());
+        if let Some(cut_m) = r.cut_m {
+            keep_on_land(&mut live.cam, r, cut_m, dt, live.fly.is_some());
         }
         let t = live.real;
         // The phone: on a lift, in a cabin of its own; else a skier where it is.
@@ -2466,10 +2470,9 @@ impl Scene {
 
 /// On the alpine map: what's looked at stays on the land, off the edge that melts into the sky, and the camera over it.
 /// `flying`: the camera is on its way somewhere, and minds its own height.
-fn keep_on_land(cam: &mut View, r: &ResortFrame, dt: f64, flying: bool) {
-    let reach = r.half * r.ground_scale * LOOK_TO;
-    for i in [0, 2] {
-        cam.target[i] = cam.target[i].clamp(-reach, reach);
+fn keep_on_land(cam: &mut View, r: &ResortFrame, cut_m: [f64; 2], dt: f64, flying: bool) {
+    for (i, cut) in [0, 2].into_iter().zip(cut_m) {
+        cam.target[i] = cam.target[i].clamp(-cut * LOOK_TO, cut * LOOK_TO);
     }
     if !flying {
         let ground = r.ground(cam.target[0], cam.target[2]);

@@ -16,11 +16,14 @@
 
 use crate::look::look;
 use std::f64::consts::PI;
+use std::ops::Range;
 
 /// Directions the horizon is looked for in.
 pub const AO_DIRECTIONS: usize = 8;
 /// Distances along each, doubling from one grid step.
 pub const AO_REACH: usize = 7;
+/// No place looked at beside a texel is further than this many cells from it.
+const REACH_CELLS: usize = (1 << (AO_REACH - 1)) + 2;
 /// The hollow close by is measured this many grid steps either way, the wider one this many.
 const NEAR_STEPS: f64 = 2.0;
 const FAR_STEPS: f64 = 6.0;
@@ -49,8 +52,11 @@ pub fn terrain_look(heights: &[f32], n: usize, size_m: f64, trees: &[[f64; 2]], 
 pub struct Looking {
     n: usize,
     step: f64,
-    /// The next row, and the texture so far.
+    /// The next row, the one it ends before, and the columns it does.
     row: usize,
+    last: usize,
+    cols: Range<usize>,
+    /// The texture so far.
     pub out: Vec<u8>,
     /// Where the horizon is looked for round a texel, AO_REACH in each direction, then the hollows' four and four.
     around: Vec<Aside>,
@@ -83,17 +89,19 @@ impl Aside {
         Aside { dz, columns }
     }
 
-    /// The heights beside each texel of row `j`, bilinear, into `out`; `line` is room to work in.
-    fn read(&self, heights: &[f32], n: usize, j: usize, line: &mut [f64], out: &mut [f64]) {
+    /// The heights beside each texel of row `j` in `cols`, bilinear, into `out`; `line` is room to work in.
+    fn read(&self, heights: &[f32], n: usize, j: usize, cols: &Range<usize>, line: &mut [f64], out: &mut [f64]) {
         let top = n as i64 - 1;
         let fz = (j as f64 + 0.5) * grid_units(n) + self.dz;
         let r = fz.floor();
         let t = fz - r;
-        let row = |r: i64| &heights[r.clamp(0, top) as usize * n..][..n];
-        for ((to, &a), &b) in line.iter_mut().zip(row(r as i64)).zip(row(r as i64 + 1)) {
+        // As far either side as any place beside a texel is.
+        let wide = cols.start.saturating_sub(REACH_CELLS)..n.min(cols.end + REACH_CELLS);
+        let row = |r: i64| &heights[r.clamp(0, top) as usize * n..][wide.clone()];
+        for ((to, &a), &b) in line[wide.clone()].iter_mut().zip(row(r as i64)).zip(row(r as i64 + 1)) {
             *to = f64::from(a) * (1.0 - t) + f64::from(b) * t;
         }
-        for (to, &(west, east, t)) in out.iter_mut().zip(&self.columns) {
+        for (to, &(west, east, t)) in out.iter_mut().zip(&self.columns[cols.clone()]) {
             *to = line[west as usize] * (1.0 - t) + line[east as usize] * t;
         }
     }
@@ -131,6 +139,8 @@ impl Looking {
             n,
             step: size_m / (n - 1) as f64,
             row: 0,
+            last: n,
+            cols: 0..n,
             out,
             around,
             here: Aside::new(n, 0.0, 0.0),
@@ -141,20 +151,38 @@ impl Looking {
         }
     }
 
+    /// Only so much of the square, for land cut out as a rectangle: half of it each way, in metres, east and south. To be
+    /// said before any `rows`.
+    pub fn within(mut self, cut_m: [f64; 2]) -> Looking {
+        let n = self.n;
+        let half = self.step * (n as f64 - 1.0) / 2.0;
+        let [cols, rows] = cut_m.map(|cut| {
+            let out = ((half - cut) / (2.0 * half) * n as f64 - 2.0).floor().clamp(0.0, (n / 2) as f64) as usize;
+            out..n - out
+        });
+        (self.row, self.last) = (rows.start, rows.end);
+        for room in [&mut self.found, &mut self.best, &mut self.hidden] {
+            room.truncate(cols.len());
+        }
+        self.cols = cols;
+        self
+    }
+
     /// Works out the next `count` rows from the heights, the same each time; whether that was the last.
     pub fn rows(&mut self, heights: &[f32], count: usize) -> bool {
         let n = self.n;
         assert_eq!(heights.len(), n * n, "an n x n grid");
-        let mut h0 = vec![0.0; n];
-        let last = (self.row + count).min(n);
+        let cols = self.cols.clone();
+        let mut h0 = vec![0.0; cols.len()];
+        let last = self.row.saturating_add(count).min(self.last);
         for j in self.row..last {
-            self.here.read(heights, n, j, &mut self.line, &mut h0);
+            self.here.read(heights, n, j, &cols, &mut self.line, &mut h0);
             self.hidden.fill(0.0);
             let (horizon, hollows) = self.around.split_at(AO_DIRECTIONS * AO_REACH);
             for direction in horizon.chunks(AO_REACH) {
                 self.best.fill(0.0);
                 for (k, aside) in direction.iter().enumerate() {
-                    aside.read(heights, n, j, &mut self.line, &mut self.found);
+                    aside.read(heights, n, j, &cols, &mut self.line, &mut self.found);
                     let away = f64::from(1u32 << k) * self.step;
                     for ((best, h), h0) in self.best.iter_mut().zip(&self.found).zip(&h0) {
                         let slope = (h - h0) / away;
@@ -167,7 +195,7 @@ impl Looking {
                     *hidden += best / (1.0 + best * best).sqrt();
                 }
             }
-            let texels = self.out[j * n * 4..][..n * 4].as_chunks_mut::<4>().0;
+            let texels = self.out[(j * n + cols.start) * 4..][..cols.len() * 4].as_chunks_mut::<4>().0;
             for (texel, hidden) in texels.iter_mut().zip(&self.hidden) {
                 texel[0] = unit_byte(1.0 - hidden / AO_DIRECTIONS as f64);
             }
@@ -175,7 +203,7 @@ impl Looking {
                 let sum = &mut self.hidden;
                 sum.fill(0.0);
                 for aside in four {
-                    aside.read(heights, n, j, &mut self.line, &mut self.found);
+                    aside.read(heights, n, j, &cols, &mut self.line, &mut self.found);
                     sum.iter_mut().zip(&self.found).for_each(|(sum, h)| *sum += h);
                 }
                 for ((texel, sum), h0) in texels.iter_mut().zip(sum.iter()).zip(&h0) {
@@ -184,7 +212,7 @@ impl Looking {
             }
         }
         self.row = last;
-        last == n
+        last == self.last
     }
 }
 
@@ -339,6 +367,22 @@ mod tests {
         let mut looking = Looking::new(N, 640.0, &trees, None);
         while !looking.rows(&land, 5) {}
         assert!(looking.out == terrain_look(&land, N, 640.0, &trees, None));
+    }
+
+    #[test]
+    fn a_rectangle_of_it_is_the_same_there() {
+        let land: Vec<f32> = (0..N * N).map(|k| ((k * 7919) % 613) as f32).collect();
+        let (size, cut) = (640.0, [300.0, 90.0]);
+        let whole = terrain_look(&land, N, size, &[], None);
+        let mut looking = Looking::new(N, size, &[], None).within(cut);
+        while !looking.rows(&land, 5) {}
+        let at = |i: usize| ((i as f64 + 0.5) / N as f64 - 0.5) * size;
+        for k in 0..N * N {
+            if at(k % N).abs() < cut[0] && at(k / N).abs() < cut[1] {
+                assert_eq!(looking.out[k * 4..][..4], whole[k * 4..][..4]);
+            }
+        }
+        assert_eq!(looking.out[..4], [0; 4], "nothing worked out at the corner");
     }
 
     #[test]

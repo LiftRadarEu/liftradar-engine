@@ -49,6 +49,8 @@ export function createAlpineLayer(
   // Without mountains round it, a stand-in no wider than the square, which is never drawn.
   const farHalfM = made.farHalfM ?? halfM;
   const farN = made.farN ?? 2;
+  // Half the land there is, east and south: an elongated resort's is a rectangle in the middle of the square.
+  const cutM = made.cutM as unknown as [number, number];
   const heightTexture = (n: number, heights: Float32Array) => {
     const texture = device.createTexture({ size: [n, n], format: 'r32float', usage: TEXTURE_BINDING | COPY_DST });
     device.queue.writeTexture({ texture }, heights as Float32Array<ArrayBuffer>, { bytesPerRow: n * 4 }, [n, n]);
@@ -195,13 +197,17 @@ export function createAlpineLayer(
     shadow.size = s.target.size;
     shadow.top = top;
     shadow.startM = s.startM;
+    const reachM = land.round ? [farHalfM, farHalfM] : cutM;
+    shadow.reachM = reachM;
     const uniforms = uniformBuffer(device, shadow.data);
     const group = bindGroup(device, shadowLayout, ALPINE_SHADOW_LAYOUT, {
       shadow: { buffer: uniforms },
       nearHeights: heights,
       farHeights,
     });
-    return { target: s.target, shadow, uniforms, group };
+    // Its rows and columns with land: the rest is never seen.
+    const [x, y] = reachM.map((reach) => Math.max(0, Math.floor(((1 - reach / s.half) / 2) * s.target.size) - 2)) as [number, number];
+    return { target: s.target, shadow, uniforms, group, x, y };
   });
   let litBy = '';
   let detail = 1;
@@ -224,13 +230,15 @@ export function createAlpineLayer(
         device.queue.writeBuffer(s.uniforms, 0, s.shadow.data);
         // In bands, each its own piece of work: a wide resort's whole map at once can be too long for a weak GPU's watchdog.
         const { size } = s.target;
-        for (let y = 0; y < size; y += SHADE_ROWS) {
+        for (let y = s.y; y < size - s.y; y += SHADE_ROWS) {
           const encoder = device.createCommandEncoder();
-          const colorAttachments = [{ view: s.target.view, loadOp: y ? ('load' as const) : ('clear' as const), storeOp: 'store' as const }];
+          const colorAttachments = [
+            { view: s.target.view, loadOp: y > s.y ? ('load' as const) : ('clear' as const), storeOp: 'store' as const },
+          ];
           const pass = encoder.beginRenderPass({ colorAttachments });
           pass.setPipeline(shadowPipeline);
           pass.setBindGroup(0, s.group);
-          pass.setScissorRect(0, y, size, Math.min(SHADE_ROWS, size - y));
+          pass.setScissorRect(s.x, y, size - 2 * s.x, Math.min(SHADE_ROWS, size - s.y - y));
           pass.draw(3);
           pass.end();
           device.queue.submit([encoder.finish()]);
@@ -245,6 +253,7 @@ export function createAlpineLayer(
       params.treeBase = made.treeBase;
       params.treeScale = made.treeScale;
       params.cut = land.round ? 0 : 1;
+      params.cutM = cutM;
       device.queue.writeBuffer(paramsBuffer, 0, params.data);
       const seen = made.seen(Float64Array.from(viewProj), Float64Array.from(eye), detail);
       const { near, nearCounts, far, farCounts, plots } = seen;

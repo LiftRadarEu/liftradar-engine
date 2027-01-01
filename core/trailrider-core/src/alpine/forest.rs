@@ -315,7 +315,8 @@ mod tests {
         let rgba = (0..n * n * 4).map(|i| if i % 4 == 0 && (i / 4) % n < 40 { 255 } else { 0 }).collect();
         let tier = Quality::High.tier();
         let cover = Arc::new(Cover { n, rgba });
-        let land = AlpineLand { quality: Quality::High, tier, half_m, fine: Arc::clone(&near), near, cover, round: None };
+        let land =
+            AlpineLand { quality: Quality::High, tier, half_m, cut_m: [half_m; 2], fine: Arc::clone(&near), near, cover, round: None };
         // A road across the middle, 40 m wide, and a house.
         let mut painted = Painted::new(400);
         painted.line(&[[0.0, 200.0], [400.0, 200.0]], 20.0);

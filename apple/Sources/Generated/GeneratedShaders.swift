@@ -1256,6 +1256,7 @@ struct AlpineParams {
     float treeBase;
     float treeScale;
     float cut;
+    metal::float2 cutM;
 };
 struct AlpineOut {
     metal::float4 pos;
@@ -1472,10 +1473,13 @@ float rimOf(
     metal::float2 xz,
     constant AlpineParams& alpine
 ) {
-    float _e8 = alpine.halfM;
-    float edge = metal::max(metal::abs(xz.x), metal::abs(xz.y)) / (2.0 * _e8);
-    float _e14 = alpine.cut;
-    return _e14 * metal::smoothstep(0.41, 0.49, edge);
+    metal::float2 _e3 = alpine.cutM;
+    metal::float2 inside = _e3 - metal::abs(xz);
+    float _e12 = alpine.cutM.x;
+    float _e16 = alpine.cutM.y;
+    float edge = metal::min(inside.x, inside.y) / (2.0 * metal::min(_e12, _e16));
+    float _e23 = alpine.cut;
+    return _e23 * (1.0 - metal::smoothstep(0.01, 0.09, edge));
 }
 
 metal::float2 onSquare(
@@ -1912,13 +1916,14 @@ fragment treeFragmentOutput treeFragment(
 """#
         /// `AlpineParams` as the shaders read it.
         struct AlpineParams: UniformFloats {
-            var floats = [Float](repeating: 0, count: 6)
+            var floats = [Float](repeating: 0, count: 8)
             var halfM: Float { get { floats[0] } set { floats[0] = newValue } }
             var treesM: Float { get { floats[1] } set { floats[1] = newValue } }
             var hazeM: Float { get { floats[2] } set { floats[2] = newValue } }
             var treeBase: Float { get { floats[3] } set { floats[3] = newValue } }
             var treeScale: Float { get { floats[4] } set { floats[4] = newValue } }
             var cut: Float { get { floats[5] } set { floats[5] = newValue } }
+            var cutM: SIMD2<Float> { get { vector(6) } set { put(newValue, 6) } }
         }
     }
     enum AlpineShadow {
@@ -1946,6 +1951,8 @@ struct AlpineShadowParams {
     float top;
     float startM;
     char _pad9[4];
+    metal::float2 reachM;
+    char _pad10[8];
 };
 
 metal::int2 naga_f2i32(metal::float2 value) {
@@ -2039,8 +2046,8 @@ fragment shadowFragmentOutput shadowFragment(
         if (metal::all(loop_bound == uint2(0u))) { break; }
         loop_bound -= uint2(loop_bound.y == 0u, 1u);
         if (!loop_init) {
-            int _e102 = i;
-            i = as_type<int>(as_type<uint>(_e102) + as_type<uint>(1));
+            int _e100 = i;
+            i = as_type<int>(as_type<uint>(_e100) + as_type<uint>(1));
         }
         loop_init = false;
         int _e49 = i;
@@ -2052,37 +2059,37 @@ fragment shadowFragmentOutput shadowFragment(
             metal::float3 _e54 = shadow.sunDir;
             float _e55 = t;
             metal::float3 p_1 = start + (_e54 * _e55);
-            float _e65 = shadow.farHalf;
-            if (!((metal::max(metal::abs(p_1.x), metal::abs(p_1.z)) > _e65))) {
-                float _e73 = shadow.top;
-                local = p_1.y > _e73;
+            metal::float2 _e62 = shadow.reachM;
+            if (!(metal::any(metal::abs(p_1.xz) > _e62))) {
+                float _e71 = shadow.top;
+                local = p_1.y > _e71;
             } else {
                 local = true;
             }
-            bool _e76 = local;
-            if (_e76) {
+            bool _e74 = local;
+            if (_e74) {
                 break;
             }
-            float _e77 = light;
-            float _e80 = heightAt(p_1.xz, shadow, nearHeights, farHeights);
-            float _e84 = t;
-            light = metal::min(_e77, 0.5 + ((30.0 * (p_1.y - _e80)) / _e84));
-            float _e89 = light;
-            if (_e89 <= 0.0) {
+            float _e75 = light;
+            float _e78 = heightAt(p_1.xz, shadow, nearHeights, farHeights);
+            float _e82 = t;
+            light = metal::min(_e75, 0.5 + ((30.0 * (p_1.y - _e78)) / _e82));
+            float _e87 = light;
+            if (_e87 <= 0.0) {
                 break;
             }
-            float _e92 = t;
-            float _e97 = shadow.startM;
-            t = (_e92 * 1.04) + (_e97 * 0.6);
+            float _e90 = t;
+            float _e95 = shadow.startM;
+            t = (_e90 * 1.04) + (_e95 * 0.6);
         }
     }
-    float _e104 = light;
-    return shadowFragmentOutput { metal::float4(metal::float3(metal::smoothstep(0.0, 1.0, metal::clamp(_e104, 0.0, 1.0))), 1.0) };
+    float _e102 = light;
+    return shadowFragmentOutput { metal::float4(metal::float3(metal::smoothstep(0.0, 1.0, metal::clamp(_e102, 0.0, 1.0))), 1.0) };
 }
 """#
         /// `AlpineShadowParams` as the shaders read it.
         struct AlpineShadowParams: UniformFloats {
-            var floats = [Float](repeating: 0, count: 12)
+            var floats = [Float](repeating: 0, count: 16)
             var sunDir: SIMD3<Float> { get { vector(0) } set { put(newValue, 0) } }
             var litHalf: Float { get { floats[3] } set { floats[3] = newValue } }
             var nearHalf: Float { get { floats[4] } set { floats[4] = newValue } }
@@ -2092,6 +2099,7 @@ fragment shadowFragmentOutput shadowFragment(
             var size: Float { get { floats[8] } set { floats[8] = newValue } }
             var top: Float { get { floats[9] } set { floats[9] = newValue } }
             var startM: Float { get { floats[10] } set { floats[10] = newValue } }
+            var reachM: SIMD2<Float> { get { vector(12) } set { put(newValue, 12) } }
         }
     }
     enum Groove {

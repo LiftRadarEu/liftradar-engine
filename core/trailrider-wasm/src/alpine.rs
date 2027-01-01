@@ -170,6 +170,12 @@ impl AlpineLand {
         self.land.half_m
     }
 
+    /// How much of the square there is: half of it each way, metres, east and south.
+    #[wasm_bindgen(getter, js_name = cutM)]
+    pub fn cut_m(&self) -> Vec<f64> {
+        self.land.cut_m.to_vec()
+    }
+
     /// Points a side of the near land, and its heights.
     #[wasm_bindgen(getter)]
     pub fn n(&self) -> usize {
