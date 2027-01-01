@@ -4,7 +4,7 @@ on:
   push:
     branches: [claude/gallant-sagan-w9cgnn]
 permissions:
-  contents: read
+  contents: write
 jobs:
   golden:
     runs-on: macos-latest
@@ -27,11 +27,10 @@ jobs:
           tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
       - run: npm ci
       - run: npm run wasm
-      - run: npm run golden
-      - run: shasum ../shared/golden/*.png; npm run golden -- --update; shasum ../shared/golden/*.png; git status --short
-        if: always()
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: golden
-          path: shared/golden/*.png
+      - run: npm run golden -- --only ski-forest --update
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ../shared/golden/ski-forest.png
+          git commit -m 'Golden frame with a forest drawn on an Apple Silicon runner'
+          git push
