@@ -19,6 +19,9 @@ struct AlpineParams {
 @group(1) @binding(3) var smoothClamp: sampler; // through the mip levels
 
 const SIDE = 65u; // a piece's points a side: the core's alpine::view::CHUNK cells and one
+// The land melts into the sky over its last so many metres at most: less than pack.py leaves round a resort (MARGIN_M), so its
+// outermost lifts stand on clear land however wide it is.
+const MELT_M = 700.0;
 const PISTE_WASH = 0.9; // a little paler than on the plain map: the land has more to show
 
 struct AlpineOut {
@@ -58,7 +61,8 @@ fn unpacked(slope: vec2f) -> vec3f {
 /// How far into the sky the edge of the land cut out is, as terrain.wgsl's own: 0 the land, 1 nothing left of it.
 fn rimOf(xz: vec2f) -> f32 {
   let inside = alpine.cutM - abs(xz);
-  let edge = min(inside.x, inside.y) / (2.0 * min(alpine.cutM.x, alpine.cutM.y));
+  let across = min(2.0 * min(alpine.cutM.x, alpine.cutM.y), MELT_M / SHADING_EDGE_HAZE);
+  let edge = min(inside.x, inside.y) / across;
   return alpine.cut * (1.0 - smoothstep(0.01, SHADING_EDGE_HAZE, edge));
 }
 

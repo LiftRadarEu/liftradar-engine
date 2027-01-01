@@ -1964,8 +1964,10 @@ pub(crate) struct Around<'a> {
     pub eateries: Vec<EateryAt>,
 }
 
-/// Not where a cut-out piece has melted into the sky: houses would hang in the air. Of the way to its edge.
-const HOUSES_TO: f64 = 0.9;
+/// Not where a cut-out piece has melted into the sky: houses would hang in the air. This part of its half side from its
+/// edge, this many metres at most.
+const EDGE_PART: f64 = 0.1;
+const EDGE_M: f64 = 390.0;
 /// On the alpine map what's looked at stays this much of the way to the edge, and the camera this far over the ground.
 const LOOK_TO: f64 = 0.96;
 const EYE_UP_M: f64 = 25.0;
@@ -2015,7 +2017,8 @@ impl Scene {
         let ground_at = |[x, z]: [f64; 2]| grid.at(cx + x / ground_scale, cy + z / ground_scale);
         let cut_m = alpine.as_ref().map_or([half_m; 2], |a| a.cut_m);
         let on_alpine = alpine.is_some();
-        let stands = |x: f64, z: f64| !on_alpine || (x.abs() < cut_m[0] * HOUSES_TO && z.abs() < cut_m[1] * HOUSES_TO);
+        let stands =
+            |x: f64, z: f64| !on_alpine || [x, z].into_iter().zip(cut_m).all(|(v, cut)| v.abs() < cut - (cut * EDGE_PART).min(EDGE_M));
         let houses: Vec<_> = villages.houses.iter().filter(|h| stands(h.x, h.z)).collect();
         // A house's foot on the land: its ground metres from the middle, in local units for the grid.
         let house_feet: Vec<[f64; 3]> =

@@ -159,7 +159,9 @@ const ALPINE_PITCH_DEG = 20; // low enough to see it
 // A linked area with land wider than this each way has its pistes drawn wider, up to so many times.
 const AREA_WIDE_FROM_M = 4500;
 const AREA_WIDEST = 2.5;
-const HOUSES_TO = 0.9; // of the way to a cut-out piece's edge, where its land is half gone
+// Houses stand up to this part of a cut-out piece's half side from its edge, this many metres at most, where its land is half gone.
+const EDGE_PART = 0.1;
+const EDGE_M = 390;
 const EYE_UP_M = 25; // its camera stays this far over the ground
 // The sun counts as up from this high (radians, 2°): lower, the land is mostly in shadow.
 const DAYLIGHT_RAD = (2 * Math.PI) / 180; // ...never closer or further than this many times the first view's distance
@@ -323,7 +325,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     // Not where a cut-out piece has melted into the sky: they'd hang in the air.
     const cutM = (pack ? Array.from(pack.core.cutM) : [halfM, halfM]) as [number, number];
     const stands = ({ 0: x, 2: z }: ArrayLike<number>) =>
-      !pack || pack.round || (Math.abs(x!) < cutM[0] * HOUSES_TO && Math.abs(z!) < cutM[1] * HOUSES_TO);
+      !pack || pack.round || [x!, z!].every((v, i) => Math.abs(v) < cutM[i]! - Math.min(cutM[i]! * EDGE_PART, EDGE_M));
     // The huts and restaurants along the pistes, each hut up the mountain with its house.
     const eateries = towns?.eateries ?? [];
     const houses = [...(towns?.houses ?? []), ...(towns?.huts ?? [])].filter(({ foot }) => stands(foot));

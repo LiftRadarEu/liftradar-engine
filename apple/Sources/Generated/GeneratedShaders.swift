@@ -1475,11 +1475,12 @@ float rimOf(
 ) {
     metal::float2 _e3 = alpine.cutM;
     metal::float2 inside = _e3 - metal::abs(xz);
-    float _e12 = alpine.cutM.x;
-    float _e16 = alpine.cutM.y;
-    float edge = metal::min(inside.x, inside.y) / (2.0 * metal::min(_e12, _e16));
-    float _e23 = alpine.cut;
-    return _e23 * (1.0 - metal::smoothstep(0.01, 0.09, edge));
+    float _e9 = alpine.cutM.x;
+    float _e13 = alpine.cutM.y;
+    float across_1 = metal::min(2.0 * metal::min(_e9, _e13), 7777.778);
+    float edge = metal::min(inside.x, inside.y) / across_1;
+    float _e25 = alpine.cut;
+    return _e25 * (1.0 - metal::smoothstep(0.01, 0.09, edge));
 }
 
 metal::float2 onSquare(

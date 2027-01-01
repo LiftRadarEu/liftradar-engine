@@ -1524,11 +1524,12 @@ ivec2 cellOf(uint v_1, vec2 first, int n) {
 float rimOf(vec2 xz) {
     vec2 _e3 = u_alpine.cutM;
     vec2 inside = (_e3 - abs(xz));
-    float _e12 = u_alpine.cutM.x;
-    float _e16 = u_alpine.cutM.y;
-    float edge = (min(inside.x, inside.y) / (2.0 * min(_e12, _e16)));
-    float _e23 = u_alpine.cut;
-    return (_e23 * (1.0 - smoothstep(0.01, 0.09, edge)));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 void main() {
@@ -1744,11 +1745,12 @@ vec2 grooveAcross(vec2 uv_1) {
 float rimOf(vec2 xz) {
     vec2 _e3 = u_alpine.cutM;
     vec2 inside = (_e3 - abs(xz));
-    float _e12 = u_alpine.cutM.x;
-    float _e16 = u_alpine.cutM.y;
-    float edge = (min(inside.x, inside.y) / (2.0 * min(_e12, _e16)));
-    float _e23 = u_alpine.cut;
-    return (_e23 * (1.0 - smoothstep(0.01, 0.09, edge)));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across_1 = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across_1);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 vec2 onSquare(vec2 xz_1, float half_, uvec2 texels) {
@@ -2013,11 +2015,12 @@ flat out float _vs2fs_location4;
 float rimOf(vec2 xz) {
     vec2 _e3 = u_alpine.cutM;
     vec2 inside = (_e3 - abs(xz));
-    float _e12 = u_alpine.cutM.x;
-    float _e16 = u_alpine.cutM.y;
-    float edge = (min(inside.x, inside.y) / (2.0 * min(_e12, _e16)));
-    float _e23 = u_alpine.cut;
-    return (_e23 * (1.0 - smoothstep(0.01, 0.09, edge)));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 void main() {
@@ -2197,11 +2200,12 @@ vec3 detailAt(vec2 cells) {
 float rimOf(vec2 xz) {
     vec2 _e3 = u_alpine.cutM;
     vec2 inside = (_e3 - abs(xz));
-    float _e12 = u_alpine.cutM.x;
-    float _e16 = u_alpine.cutM.y;
-    float edge = (min(inside.x, inside.y) / (2.0 * min(_e12, _e16)));
-    float _e23 = u_alpine.cut;
-    return (_e23 * (1.0 - smoothstep(0.01, 0.09, edge)));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 vec3 throughAir(vec3 rgb, vec3 world, float clear) {
