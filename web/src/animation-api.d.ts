@@ -62,12 +62,14 @@ export type LiftKind = 'chair' | 'gondola' | 'tbar' | 'platter' | 'jbar' | 'rope
 
 /**
  * What the map says a lift is, beyond the kind it's drawn as (the core's LiftFacts): OpenSkiData's
- * type, its seats, a bubble, a tunnel, and its speed in m/s from the map's ride time. Unset where the map doesn't say.
+ * type, its seats, a bubble, their heating, a tunnel, and its speed in m/s from the map's ride time. Unset where the map doesn't say.
  */
 export interface LiftFacts {
   type?: string;
   seats?: number;
   bubble?: boolean;
+  /** Heated seats. */
+  heating?: boolean;
   tunnel?: boolean;
   speed?: number;
   /** People an hour. */

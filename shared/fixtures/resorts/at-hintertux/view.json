@@ -591,6 +591,7 @@
       ],
       "type": "gondola",
       "seats": 10,
+      "heating": true,
       "speed": 4.6489289795667,
       "capacity": 3000
     },
@@ -661,6 +662,7 @@
       "type": "chair_lift",
       "seats": 6,
       "bubble": true,
+      "heating": true,
       "speed": 4.63869055870172,
       "capacity": 2800
     },
@@ -694,7 +696,8 @@
           6200.659389641594
         ]
       ],
-      "type": "magic_carpet"
+      "type": "magic_carpet",
+      "heating": true
     },
     {
       "kind": "gondola",
@@ -780,6 +783,7 @@
       "type": "chair_lift",
       "seats": 4,
       "bubble": true,
+      "heating": true,
       "speed": 3.651369844453906,
       "capacity": 2400
     },
@@ -850,6 +854,7 @@
       "type": "chair_lift",
       "seats": 6,
       "bubble": true,
+      "heating": true,
       "speed": 3.932465065891366,
       "capacity": 2800
     },

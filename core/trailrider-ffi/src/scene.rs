@@ -505,6 +505,7 @@ impl ResortFrame {
             seats: facts.seats,
             capacity: facts.capacity,
             bubble: facts.bubble,
+            heating: facts.heating,
             colour: None,
             difficulty: None,
             length_m: Some(info.length_m),
@@ -528,6 +529,7 @@ impl ResortFrame {
             seats: None,
             capacity: None,
             bubble: false,
+            heating: false,
             colour: Some(colour.as_str().to_owned()),
             difficulty: info.difficulty.clone(),
             length_m: run.down_m.or(info.length_m),
@@ -589,7 +591,11 @@ pub struct Picked {
     pub seats: Option<u32>,
     /// People an hour.
     pub capacity: Option<f64>,
+    /// A lift with a weather bubble, as the map's tag has it: on a gondola it says nothing.
     pub bubble: bool,
+    /// A lift with heated seats, as the map's tag has it: on a lift without seats (a magic carpet) it says nothing.
+    /// Both false also where the map doesn't say.
+    pub heating: bool,
     /// A piste's colour (green, blue, red, black, orange; park for a snow park) and its difficulty as the map has it.
     pub colour: Option<String>,
     pub difficulty: Option<String>,
