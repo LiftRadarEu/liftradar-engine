@@ -441,7 +441,8 @@ struct ResortFrame {
     tree_m: f64,
     /// The land's half width, local units, for the picked piste's mask over it.
     half: f64,
-    /// On its terrain pack: the camera keeps to its land.
+    /// On its terrain pack, how much of the land there is (AlpineLand's `cut_m`, half extents): the camera keeps to it. None
+    /// off the alpine map.
     cut_m: Option<[f64; 2]>,
     /// What a tap can pick, in the scene: each lift's line a little over the ground, each piste's line or
     /// outer ring on it, with what the map says of them.
@@ -542,7 +543,8 @@ impl ResortFrame {
             return None;
         }
         let at = self.square.ground(trailrider_core::to_mercator(lon, lat));
-        self.square.holds(at).then_some(at)
+        let drawn = self.cut_m.is_none_or(|cut_m| at.into_iter().zip(cut_m).all(|(v, cut)| v.abs() <= cut));
+        (self.square.holds(at) && drawn).then_some(at)
     }
 }
 
@@ -2176,7 +2178,7 @@ impl Scene {
         };
         let mut labels = place_labels;
         // A hut before a snack stand.
-        labels.extend(eateries.iter().map(|e| MapLabel {
+        labels.extend(eateries.iter().filter(|e| stands(e.x, e.z)).map(|e| MapLabel {
             kind: LabelKind::Food,
             name: e.name.clone(),
             at: [e.x, ground_at([e.x, e.z]), e.z],
@@ -2360,7 +2362,9 @@ impl Scene {
         }
         if let Some(fly) = live.fly {
             let k = 1.0 - (-dt / GLIDE_S).exp();
-            let [x, z] = fly.at;
+            // Only as far as `keep_on_land` lets it, or it would never be there.
+            let [cut_x, cut_z] = r.cut_m.map_or([f64::INFINITY; 2], |cut_m| cut_m.map(|cut| cut * LOOK_TO));
+            let [x, z] = [fly.at[0].clamp(-cut_x, cut_x), fly.at[1].clamp(-cut_z, cut_z)];
             let to = [x, r.ground(x, z), z];
             for (at, to) in live.cam.target.iter_mut().zip(to) {
                 *at += (to - *at) * k;

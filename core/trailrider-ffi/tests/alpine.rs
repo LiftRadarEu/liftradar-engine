@@ -260,3 +260,27 @@ fn a_hut_by_a_piste_has_its_mark_and_on_the_alpine_map_its_house() {
         assert!(found.iter().any(|l| l.name == "Alm") && found.iter().all(|l| l.food.as_deref() == Some("restaurant")), "{found:?}");
     }
 }
+
+#[test]
+fn a_flight_ends_on_an_elongated_resorts_land() {
+    let loader = loader();
+    let cut = meta().replace(r#""marginM""#, r#""cutM": [4000, 2000], "marginM""#);
+    for (file, data) in loader.terrain_files(cut, AlpineQuality::Low).into_iter().zip(files()) {
+        assert!(loader.provide_terrain(file.name, data));
+    }
+    prepare(&loader);
+    let scene = scene(&loader);
+    let info = scene.alpine().unwrap().info();
+    assert_eq!((info.half_m, info.cut_east_m, info.cut_south_m), (4000.0, 4000.0, 2000.0));
+    let settles = || {
+        for _ in 0..1000 {
+            scene.frame(0.016, 400.0, 800.0);
+        }
+        scene.frame(0.016, 400.0, 800.0).still
+    };
+    // The box's middle is 47.07, 11.67; a degree of latitude 111 km.
+    assert!(scene.orbit_look_at(47.07, 11.67) && settles());
+    assert!(!scene.orbit_look_at(47.07 + 0.027, 11.67), "3 km north: in the square, not on the land");
+    assert!(!scene.orbit_locate(47.07 + 0.027, 11.67));
+    assert!(scene.orbit_look_at(47.07 + 0.0177, 11.67) && settles(), "at the very edge: as near as the camera goes");
+}

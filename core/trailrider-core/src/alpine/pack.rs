@@ -143,10 +143,12 @@ impl Pack {
         // A wide resort has no file as fine as 5 m.
         let finest = if meta.heights.contains_key(&tier.heights.to_string()) { tier.heights } else { tier.grid };
         let (heights, cover) = (finest.to_string(), tier.cover.to_string());
-        let cut = meta.cut_m.and(meta.cut_heights.get(&heights)).zip(meta.cut_cover.get(&cover));
+        let round = meta.far_half_m.is_some() && !meta.far.is_empty() && !meta.far_cover.is_empty();
+        // With the mountains round it the whole square is drawn.
+        let cut = meta.cut_m.filter(|_| !round).and(meta.cut_heights.get(&heights)).zip(meta.cut_cover.get(&cover));
         let (heights, cover) = cut.or_else(|| meta.heights.get(&heights).zip(meta.cover.get(&cover)))?;
         let mut files = vec![heights.clone(), cover.clone()];
-        if meta.far_half_m.is_some() && !meta.far.is_empty() && !meta.far_cover.is_empty() {
+        if round {
             let far = tier.far.to_string();
             files.extend([meta.far.get(&far)?.clone(), meta.far_cover.get(&far)?.clone()]);
         }
