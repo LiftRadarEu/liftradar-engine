@@ -1477,6 +1477,7 @@ struct AlpineParams {
     float treeBase;
     float treeScale;
     float cut;
+    vec2 cutM;
 };
 struct AlpineOut {
     vec4 pos;
@@ -1521,10 +1522,14 @@ ivec2 cellOf(uint v_1, vec2 first, int n) {
 }
 
 float rimOf(vec2 xz) {
-    float _e8 = u_alpine.halfM;
-    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
-    float _e14 = u_alpine.cut;
-    return (_e14 * smoothstep(0.41, 0.49, edge));
+    vec2 _e3 = u_alpine.cutM;
+    vec2 inside = (_e3 - abs(xz));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 void main() {
@@ -1597,6 +1602,7 @@ struct AlpineParams {
     float treeBase;
     float treeScale;
     float cut;
+    vec2 cutM;
 };
 struct AlpineOut {
     vec4 pos;
@@ -1737,10 +1743,14 @@ vec2 grooveAcross(vec2 uv_1) {
 }
 
 float rimOf(vec2 xz) {
-    float _e8 = u_alpine.halfM;
-    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
-    float _e14 = u_alpine.cut;
-    return (_e14 * smoothstep(0.41, 0.49, edge));
+    vec2 _e3 = u_alpine.cutM;
+    vec2 inside = (_e3 - abs(xz));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across_1 = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across_1);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 vec2 onSquare(vec2 xz_1, float half_, uvec2 texels) {
@@ -1975,6 +1985,7 @@ struct AlpineParams {
     float treeBase;
     float treeScale;
     float cut;
+    vec2 cutM;
 };
 struct TreeOut {
     vec4 pos;
@@ -2002,10 +2013,14 @@ flat out float _vs2fs_location3;
 flat out float _vs2fs_location4;
 
 float rimOf(vec2 xz) {
-    float _e8 = u_alpine.halfM;
-    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
-    float _e14 = u_alpine.cut;
-    return (_e14 * smoothstep(0.41, 0.49, edge));
+    vec2 _e3 = u_alpine.cutM;
+    vec2 inside = (_e3 - abs(xz));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 void main() {
@@ -2095,6 +2110,7 @@ struct AlpineParams {
     float treeBase;
     float treeScale;
     float cut;
+    vec2 cutM;
 };
 struct Surface {
     vec3 albedo;
@@ -2182,10 +2198,14 @@ vec3 detailAt(vec2 cells) {
 }
 
 float rimOf(vec2 xz) {
-    float _e8 = u_alpine.halfM;
-    float edge = (max(abs(xz.x), abs(xz.y)) / (2.0 * _e8));
-    float _e14 = u_alpine.cut;
-    return (_e14 * smoothstep(0.41, 0.49, edge));
+    vec2 _e3 = u_alpine.cutM;
+    vec2 inside = (_e3 - abs(xz));
+    float _e9 = u_alpine.cutM.x;
+    float _e13 = u_alpine.cutM.y;
+    float across = min((2.0 * min(_e9, _e13)), 7777.778);
+    float edge = (min(inside.x, inside.y) / across);
+    float _e25 = u_alpine.cut;
+    return (_e25 * (1.0 - smoothstep(0.01, 0.09, edge)));
 }
 
 vec3 throughAir(vec3 rgb, vec3 world, float clear) {
@@ -2251,7 +2271,7 @@ void main() {
         const val TEXTURE_COVER = "t_cover"
         /** `AlpineParams` as the shaders read it. */
         class AlpineParams {
-            val floats = FloatArray(6)
+            val floats = FloatArray(8)
             var halfM: Float
                 get() = floats[0]
                 set(v) { floats[0] = v }
@@ -2270,6 +2290,7 @@ void main() {
             var cut: Float
                 get() = floats[5]
                 set(v) { floats[5] = v }
+            fun cutM(v: FloatArray) = v.copyInto(floats, 6, 0, 2)
         }
     }
     object AlpineShadow {
@@ -2309,6 +2330,7 @@ struct AlpineShadowParams {
     float size;
     float top;
     float startM;
+    vec2 reachM;
 };
 layout(std140) uniform B_shadow { AlpineShadowParams u_shadow; };
 
@@ -2368,8 +2390,8 @@ void main() {
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e102 = i;
-            i = (_e102 + 1);
+            int _e100 = i;
+            i = (_e100 + 1);
         }
         loop_init = false;
         int _e49 = i;
@@ -2381,32 +2403,32 @@ void main() {
             vec3 _e54 = u_shadow.sunDir;
             float _e55 = t;
             vec3 p = (start + (_e54 * _e55));
-            float _e65 = u_shadow.farHalf;
-            if (!((max(abs(p.x), abs(p.z)) > _e65))) {
-                float _e73 = u_shadow.top;
-                local = (p.y > _e73);
+            vec2 _e62 = u_shadow.reachM;
+            if (!(any(greaterThan(abs(p.xz), _e62)))) {
+                float _e71 = u_shadow.top;
+                local = (p.y > _e71);
             } else {
                 local = true;
             }
-            bool _e76 = local;
-            if (_e76) {
+            bool _e74 = local;
+            if (_e74) {
                 break;
             }
-            float _e77 = light;
-            float _e80 = heightAt(p.xz);
-            float _e84 = t;
-            light = min(_e77, (0.5 + ((30.0 * (p.y - _e80)) / _e84)));
-            float _e89 = light;
-            if ((_e89 <= 0.0)) {
+            float _e75 = light;
+            float _e78 = heightAt(p.xz);
+            float _e82 = t;
+            light = min(_e75, (0.5 + ((30.0 * (p.y - _e78)) / _e82)));
+            float _e87 = light;
+            if ((_e87 <= 0.0)) {
                 break;
             }
-            float _e92 = t;
-            float _e97 = u_shadow.startM;
-            t = ((_e92 * 1.04) + (_e97 * 0.6));
+            float _e90 = t;
+            float _e95 = u_shadow.startM;
+            t = ((_e90 * 1.04) + (_e95 * 0.6));
         }
     }
-    float _e104 = light;
-    _fs2p_location0 = vec4(vec3(smoothstep(0.0, 1.0, clamp(_e104, 0.0, 1.0))), 1.0);
+    float _e102 = light;
+    _fs2p_location0 = vec4(vec3(smoothstep(0.0, 1.0, clamp(_e102, 0.0, 1.0))), 1.0);
     return;
 }
 """
@@ -2415,7 +2437,7 @@ void main() {
         const val TEXTURE_FAR_HEIGHTS = "t_farHeights"
         /** `AlpineShadowParams` as the shaders read it. */
         class AlpineShadowParams {
-            val floats = FloatArray(12)
+            val floats = FloatArray(16)
             fun sunDir(v: FloatArray) = v.copyInto(floats, 0, 0, 3)
             var litHalf: Float
                 get() = floats[3]
@@ -2441,6 +2463,7 @@ void main() {
             var startM: Float
                 get() = floats[10]
                 set(v) { floats[10] = v }
+            fun reachM(v: FloatArray) = v.copyInto(floats, 12, 0, 2)
         }
     }
     object Groove {

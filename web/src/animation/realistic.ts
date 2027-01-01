@@ -145,8 +145,10 @@ export async function terrainLookBetweenFrames(
   halfM: number,
   trees: readonly { foot: readonly number[]; house?: boolean }[],
   paused: () => Promise<boolean>,
+  /** Only so much of the square: half of it each way, metres, east and south. */
+  cutM?: readonly [number, number],
 ) {
-  const looking = new core.TerrainLooking(heights, n, 2 * halfM, treesOf(trees));
+  const looking = new core.TerrainLooking(heights, n, 2 * halfM, treesOf(trees), cutM && Float64Array.from(cutM));
   if (await inShares((rows) => looking.rows(rows), paused)) return looking.take();
   looking.free();
   return null;

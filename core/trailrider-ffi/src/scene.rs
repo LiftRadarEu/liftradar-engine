@@ -35,7 +35,7 @@ use trailrider_core::plan::DayPlan;
 use trailrider_core::props::{PisteTest, Prop, scatter_pines, scatter_props};
 use trailrider_core::ski::{LiftFacts, LiftInfo, LiftKind, Piste, PisteColour, PisteInfo, ResortView, piste_run};
 use trailrider_core::sun::{sun_light, sun_position};
-use trailrider_core::terrain_look::terrain_look;
+use trailrider_core::terrain_look::{Looking, terrain_look};
 use trailrider_core::towns::{self, EateryAt, EateryKind, PlaceClass, PlaceLabel, Road, Villages};
 use trailrider_core::{Activity, Day, DayKind, DayMeta};
 
@@ -441,8 +441,9 @@ struct ResortFrame {
     tree_m: f64,
     /// The land's half width, local units, for the picked piste's mask over it.
     half: f64,
-    /// On its terrain pack: the camera keeps to its land.
-    alpine: bool,
+    /// On its terrain pack, how much of the land there is (AlpineLand's `cut_m`, half extents): the camera keeps to it. None
+    /// off the alpine map.
+    cut_m: Option<[f64; 2]>,
     /// What a tap can pick, in the scene: each lift's line a little over the ground, each piste's line or
     /// outer ring on it, with what the map says of them.
     lift_lines: Vec<Vec<[f64; 3]>>,
@@ -542,7 +543,8 @@ impl ResortFrame {
             return None;
         }
         let at = self.square.ground(trailrider_core::to_mercator(lon, lat));
-        self.square.holds(at).then_some(at)
+        let drawn = self.cut_m.is_none_or(|cut_m| at.into_iter().zip(cut_m).all(|(v, cut)| v.abs() <= cut));
+        (self.square.holds(at) && drawn).then_some(at)
     }
 }
 
@@ -1964,8 +1966,10 @@ pub(crate) struct Around<'a> {
     pub eateries: Vec<EateryAt>,
 }
 
-/// Not where a cut-out piece has melted into the sky: houses would hang in the air. Of the way to its edge.
-const HOUSES_TO: f64 = 0.9;
+/// Not where a cut-out piece has melted into the sky: houses would hang in the air. This part of its half side from its
+/// edge, this many metres at most.
+const EDGE_PART: f64 = 0.1;
+const EDGE_M: f64 = 390.0;
 /// On the alpine map what's looked at stays this much of the way to the edge, and the camera this far over the ground.
 const LOOK_TO: f64 = 0.96;
 const EYE_UP_M: f64 = 25.0;
@@ -2013,8 +2017,10 @@ impl Scene {
             view.pistes.iter().flat_map(|p| p.line.iter().chain(p.areas.iter().flatten())).map(on_ground).collect();
         let eateries = huts::along_pistes(eateries, &lines, &stations);
         let ground_at = |[x, z]: [f64; 2]| grid.at(cx + x / ground_scale, cy + z / ground_scale);
-        let ends = if alpine.is_some() { half_m * HOUSES_TO } else { f64::INFINITY };
-        let stands = |x: f64, z: f64| x.abs().max(z.abs()) < ends;
+        let cut_m = alpine.as_ref().map_or([half_m; 2], |a| a.cut_m);
+        let on_alpine = alpine.is_some();
+        let stands =
+            |x: f64, z: f64| !on_alpine || [x, z].into_iter().zip(cut_m).all(|(v, cut)| v.abs() < cut - (cut * EDGE_PART).min(EDGE_M));
         let houses: Vec<_> = villages.houses.iter().filter(|h| stands(h.x, h.z)).collect();
         // A house's foot on the land: its ground metres from the middle, in local units for the grid.
         let house_feet: Vec<[f64; 3]> =
@@ -2065,7 +2071,9 @@ impl Scene {
         }
         let terrain_look = (world == World::Realistic).then(|| {
             let trees: Vec<[f64; 2]> = pines.iter().map(|p| [p.foot[0], p.foot[2]]).collect();
-            terrain_look(&grid.heights, n, 2.0 * half_m, &trees, None)
+            let mut looking = Looking::new(n, 2.0 * half_m, &trees, None).within(cut_m);
+            looking.rows(&grid.heights, n);
+            looking.out
         });
         let layers = layers
             .into_iter()
@@ -2088,6 +2096,7 @@ impl Scene {
         });
         let place_labels: Vec<MapLabel> = labels
             .iter()
+            .filter(|l| stands(l.x, l.z))
             .map(|l| {
                 let (rank, reach) = match l.class {
                     PlaceClass::Hamlet => (0.0, 0.8),
@@ -2169,7 +2178,7 @@ impl Scene {
         };
         let mut labels = place_labels;
         // A hut before a snack stand.
-        labels.extend(eateries.iter().map(|e| MapLabel {
+        labels.extend(eateries.iter().filter(|e| stands(e.x, e.z)).map(|e| MapLabel {
             kind: LabelKind::Food,
             name: e.name.clone(),
             at: [e.x, ground_at([e.x, e.z]), e.z],
@@ -2247,7 +2256,7 @@ impl Scene {
             turn: look::number(&["resort", "turnsPerMinute"]) * 2.0 * PI / 60.0,
             tree_m: r.tree_m,
             half,
-            alpine: alpine.is_some(),
+            cut_m: alpine.as_ref().map(|_| cut_m),
             piste_shapes: view.pistes.clone(),
             piste_infos: view.piste_info.clone(),
             square,
@@ -2353,7 +2362,9 @@ impl Scene {
         }
         if let Some(fly) = live.fly {
             let k = 1.0 - (-dt / GLIDE_S).exp();
-            let [x, z] = fly.at;
+            // Only as far as `keep_on_land` lets it, or it would never be there.
+            let [cut_x, cut_z] = r.cut_m.map_or([f64::INFINITY; 2], |cut_m| cut_m.map(|cut| cut * LOOK_TO));
+            let [x, z] = [fly.at[0].clamp(-cut_x, cut_x), fly.at[1].clamp(-cut_z, cut_z)];
             let to = [x, r.ground(x, z), z];
             for (at, to) in live.cam.target.iter_mut().zip(to) {
                 *at += (to - *at) * k;
@@ -2379,8 +2390,8 @@ impl Scene {
                 live.fly = None;
             }
         }
-        if r.alpine {
-            keep_on_land(&mut live.cam, r, dt, live.fly.is_some());
+        if let Some(cut_m) = r.cut_m {
+            keep_on_land(&mut live.cam, r, cut_m, dt, live.fly.is_some());
         }
         let t = live.real;
         // The phone: on a lift, in a cabin of its own; else a skier where it is.
@@ -2466,10 +2477,9 @@ impl Scene {
 
 /// On the alpine map: what's looked at stays on the land, off the edge that melts into the sky, and the camera over it.
 /// `flying`: the camera is on its way somewhere, and minds its own height.
-fn keep_on_land(cam: &mut View, r: &ResortFrame, dt: f64, flying: bool) {
-    let reach = r.half * r.ground_scale * LOOK_TO;
-    for i in [0, 2] {
-        cam.target[i] = cam.target[i].clamp(-reach, reach);
+fn keep_on_land(cam: &mut View, r: &ResortFrame, cut_m: [f64; 2], dt: f64, flying: bool) {
+    for (i, cut) in [0, 2].into_iter().zip(cut_m) {
+        cam.target[i] = cam.target[i].clamp(-cut * LOOK_TO, cut * LOOK_TO);
     }
     if !flying {
         let ground = r.ground(cam.target[0], cam.target[2]);

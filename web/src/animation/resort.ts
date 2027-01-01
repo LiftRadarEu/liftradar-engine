@@ -159,7 +159,9 @@ const ALPINE_PITCH_DEG = 20; // low enough to see it
 // A linked area with land wider than this each way has its pistes drawn wider, up to so many times.
 const AREA_WIDE_FROM_M = 4500;
 const AREA_WIDEST = 2.5;
-const HOUSES_TO = 0.9; // of the way to a cut-out piece's edge, where its land is half gone
+// Houses stand up to this part of a cut-out piece's half side from its edge, this many metres at most, where its land is half gone.
+const EDGE_PART = 0.1;
+const EDGE_M = 390;
 const EYE_UP_M = 25; // its camera stays this far over the ground
 // The sun counts as up from this high (radians, 2°): lower, the land is mostly in shadow.
 const DAYLIGHT_RAD = (2 * Math.PI) / 180; // ...never closer or further than this many times the first view's distance
@@ -321,12 +323,12 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
         }
       : undefined;
     // Not where a cut-out piece has melted into the sky: they'd hang in the air.
-    const ends = pack && !pack.round ? halfM * HOUSES_TO : Infinity;
+    const cutM = (pack ? Array.from(pack.core.cutM) : [halfM, halfM]) as [number, number];
+    const stands = ({ 0: x, 2: z }: ArrayLike<number>) =>
+      !pack || pack.round || [x!, z!].every((v, i) => Math.abs(v) < cutM[i]! - Math.min(cutM[i]! * EDGE_PART, EDGE_M));
     // The huts and restaurants along the pistes, each hut up the mountain with its house.
     const eateries = towns?.eateries ?? [];
-    const houses = [...(towns?.houses ?? []), ...(towns?.huts ?? [])].filter(
-      ({ foot: [x, , z] }) => Math.max(Math.abs(x), Math.abs(z)) < ends,
-    );
+    const houses = [...(towns?.houses ?? []), ...(towns?.huts ?? [])].filter(({ foot }) => stands(foot));
     // On the snow, the pistes but their tunnels' stretches: the trees grow over those.
     const open = lifts.openPistes ?? pistes;
     // A linked area is several times a resort's size: its pistes wider by as much, so they show from where it's all seen.
@@ -365,7 +367,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       ),
     );
     if (await paused()) return;
-    const look = await terrainLookBetweenFrames(grid.heights, gridN, halfM, pines, paused);
+    const look = await terrainLookBetweenFrames(grid.heights, gridN, halfM, pines, paused, pack?.round ? undefined : cutM);
     if (!look || (await paused())) return;
     if (pack && !(await inShares((rows) => pack.core.normalRows(rows), paused))) return;
     await finished(liftModels(lifts.parts, 'realistic'), paused);
@@ -618,7 +620,7 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
     });
     // The names: the places', each lift's halfway along it (the longer first), each piste's halfway along
     // its line or in the middle of its area; a lift or piste with neither name nor number has none.
-    const labels: MapLabel[] = [...placeLabels(towns?.labels ?? []), ...foodLabels(eateries)];
+    const labels: MapLabel[] = [...placeLabels(towns?.labels ?? []), ...foodLabels(eateries)].filter((l) => stands(l.at));
     const snowNames: (SnowName & { label: MapLabel })[] = [];
     resortLifts.forEach((lift, k) => {
       const info = resort.liftInfo[k];
@@ -717,8 +719,10 @@ export function createResortViewer(canvas: HTMLCanvasElement, options: ResortVie
       }
       if (pack) {
         // What's looked at stays on the land, and the camera over it.
-        const reach = halfM * 0.96;
-        for (const i of [0, 2] as const) cam.target[i] = Math.min(reach, Math.max(-reach, cam.target[i]));
+        for (const i of [0, 2] as const) {
+          const reach = cutM[i / 2]! * 0.96;
+          cam.target[i] = Math.min(reach, Math.max(-reach, cam.target[i]));
+        }
         cam.target[1] += (heightAt(cam.target[0], cam.target[2]) - cam.target[1]) * (1 - Math.exp(-dt / 0.2));
         if (Math.abs(heightAt(cam.target[0], cam.target[2]) - cam.target[1]) < 0.5) cam.target[1] = heightAt(cam.target[0], cam.target[2]);
         for (let k = 0; k < 40; k++) {

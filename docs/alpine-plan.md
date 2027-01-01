@@ -13,6 +13,11 @@ into the sky at its edges, as the map before it. Drawn on the web (WebGPU), in t
 - **Its place**: a pack keeps the box of the outline it was made for (`box`), and the core plans the land on that
   (`ResortPlace::land_box`), not on the tiles' outline of today: their weekly build changes outlines, and the mountains
   would slide under the pistes. `pack.py --all` makes the missing packs, and again those whose outline moved over 300 m.
+- **Elongated resorts** (Zillertal Arena, Les Menuires, eleven in January 2027) are a rectangle, not the square: at least
+  2.5 km of land beside the outline, where that leaves the square a quarter narrower or more (`cut_round` in the core's
+  `alpine/pack.rs` and in `pack.py`, the same rule). The frame, the grids and the textures stay the square's; what's outside
+  `cut_m` isn't shaded, planted or drawn. It works on the packs there are; new ones have `cutheights`/`cutcover` files too,
+  smaller to download (half or two thirds), beside the whole squares, which engines up to 0.12 take. `pack.py --all` makes those again.
 - **Loading**: `alpine/pack.rs` reads a pack (`web/src/animation/alpineLand.ts` fetches it for the web).
   `Quality::tier` in `alpine/mod.rs` says what each quality (`high`, `medium`, `low`) loads and draws. The device's is guessed (memory, cores, touch), and goes down when frames are slow: first less detail,
   then, on the next visit, the quality below.

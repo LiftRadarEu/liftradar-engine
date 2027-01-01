@@ -53,7 +53,16 @@ pub fn land(heights: Vec<f32>, n: usize, half_m: f64, px_m: f64, quality: Qualit
     let (points, forest) = Woods::new(map, &heights, half_m).cover(&heights, n);
     let rgba = forest.into_iter().flat_map(|f| [f, BARE, 0, 0]).collect();
     let near = Arc::new(Square { n, heights });
-    AlpineLand { quality, tier, half_m, fine: Arc::clone(&near), near, cover: Arc::new(Cover { n: points, rgba }), round: None }
+    AlpineLand {
+        quality,
+        tier,
+        half_m,
+        cut_m: [half_m; 2],
+        fine: Arc::clone(&near),
+        near,
+        cover: Arc::new(Cover { n: points, rgba }),
+        round: None,
+    }
 }
 
 /// The forest on it: clear of what's `painted` (the pistes, over CLEAR_PX a side; none where there are none), of the runs

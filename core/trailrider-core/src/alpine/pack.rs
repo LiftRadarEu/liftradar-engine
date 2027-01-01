@@ -45,6 +45,15 @@ struct Meta {
     land_box: Option<[f64; 4]>,
     #[serde(default)]
     far_half_m: Option<f64>,
+    /// How much of the square an elongated resort's `cut_heights` and `cut_cover` have: half of it each way, metres, east
+    /// and south.
+    #[serde(default)]
+    cut_m: Option<[f64; 2]>,
+    /// As `heights` and `cover`, the same size, what's outside `cut_m` left out: a fraction to download.
+    #[serde(default)]
+    cut_heights: BTreeMap<String, PackFile>,
+    #[serde(default)]
+    cut_cover: BTreeMap<String, PackFile>,
     heights: BTreeMap<String, PackFile>,
     cover: BTreeMap<String, PackFile>,
     #[serde(default)]
@@ -102,6 +111,9 @@ pub struct AlpineLand {
     pub tier: Tier,
     /// Half the near square's side, metres.
     pub half_m: f64,
+    /// How much of the square is there: half of it each way, metres, east and south. All of it, but for an elongated
+    /// resort's, cut out as a rectangle.
+    pub cut_m: [f64; 2],
     /// The near land at the tier's grid.
     pub near: Arc<Square>,
     /// The heights as loaded, for the light: `near` itself where they're no finer.
@@ -130,8 +142,13 @@ impl Pack {
         let tier = quality.tier();
         // A wide resort has no file as fine as 5 m.
         let finest = if meta.heights.contains_key(&tier.heights.to_string()) { tier.heights } else { tier.grid };
-        let mut files = vec![meta.heights.get(&finest.to_string())?.clone(), meta.cover.get(&tier.cover.to_string())?.clone()];
-        if meta.far_half_m.is_some() && !meta.far.is_empty() && !meta.far_cover.is_empty() {
+        let (heights, cover) = (finest.to_string(), tier.cover.to_string());
+        let round = meta.far_half_m.is_some() && !meta.far.is_empty() && !meta.far_cover.is_empty();
+        // With the mountains round it the whole square is drawn.
+        let cut = meta.cut_m.filter(|_| !round).and(meta.cut_heights.get(&heights)).zip(meta.cut_cover.get(&cover));
+        let (heights, cover) = cut.or_else(|| meta.heights.get(&heights).zip(meta.cover.get(&cover)))?;
+        let mut files = vec![heights.clone(), cover.clone()];
+        if round {
             let far = tier.far.to_string();
             files.extend([meta.far.get(&far)?.clone(), meta.far_cover.get(&far)?.clone()]);
         }
@@ -194,6 +211,17 @@ impl Pack {
         self.given.iter().all(Option::is_some)
     }
 
+    /// How much of the square to draw (AlpineLand's `cut_m`).
+    fn cut_m(&self) -> [f64; 2] {
+        let half = self.meta.half_m;
+        // With the mountains round it there's no edge to cut.
+        if self.files.len() > 2 {
+            return [half; 2];
+        }
+        let cut = self.meta.cut_m.or_else(|| Some(cut_round(self.meta.land_box?, half)));
+        cut.unwrap_or([half; 2]).map(|c| if c > 0.0 { c.min(half) } else { half })
+    }
+
     /// The land, once every file is in; none before. It takes the files with it: they aren't in any more.
     pub fn land(&mut self) -> Option<AlpineLand> {
         let tier = self.quality.tier();
@@ -205,7 +233,12 @@ impl Pack {
         let half_m = self.meta.half_m;
         let square = |file: &PackFile, data: Vec<u8>| decode_heights(&data, file.n, file.min);
         let mut fine = square(&self.files[0], next()?)?;
-        let cover = decode_cover(&next()?, self.files[1].n)?;
+        let mut cover = decode_cover(&next()?, self.files[1].n)?;
+        let cut_m = self.cut_m();
+        if cut_m != [half_m; 2] {
+            fine.cut_out(half_m, cut_m);
+            cover.cut_out(half_m, cut_m);
+        }
         let round = match (self.files.get(2), self.files.get(3)) {
             (Some(far), Some(far_cover)) => {
                 Some(Round { half_m: self.meta.far_half_m?, heights: square(far, next()?)?, cover: decode_cover(&next()?, far_cover.n)? })
@@ -218,7 +251,63 @@ impl Pack {
         let fine = Arc::new(fine);
         let every = (tier.grid / self.finest) as usize;
         let near = if every == 1 { Arc::clone(&fine) } else { Arc::new(every_nth(&fine, every)) };
-        Some(AlpineLand { quality: self.quality, tier, half_m, near, fine, cover: Arc::new(cover), round })
+        Some(AlpineLand { quality: self.quality, tier, half_m, cut_m, near, fine, cover: Arc::new(cover), round })
+    }
+}
+
+/// At least this much land, metres, is left beside an elongated resort's outline: the slopes across its valley.
+const BESIDE_M: f64 = 2500.0;
+/// A rectangle is cut when it's this much narrower than the square, or more; otherwise it's hardly worth it.
+const NARROW: f64 = 0.75;
+/// It's a whole number of these wide, so its edges lie on points of every grid (pack.py).
+const CUT_STEP_M: f64 = 40.0;
+
+/// How much of a square `half` metres each way round an outline's `land_box` (west, south, east, north) is worth drawing:
+/// half of it each way, east and south. pack.py's `cut_round` is the same.
+fn cut_round([west, south, east, north]: [f64; 4], half: f64) -> [f64; 2] {
+    let scale = crate::earth::EARTH_CIRCUMFERENCE_M * ((south + north) / 2.0).to_radians().cos();
+    let [from, to] = [crate::earth::to_mercator(west, north), crate::earth::to_mercator(east, south)];
+    [0, 1].map(|i| {
+        let side = (to[i] - from[i]) / 2.0 * scale + BESIDE_M;
+        let cut = (side / CUT_STEP_M).ceil() * CUT_STEP_M;
+        if cut <= half * NARROW { cut } else { half }
+    })
+}
+
+/// The points along a side, of `n` over `half` metres each way, that `cut` has: the first and the last.
+fn points_in(n: usize, half: f64, cut: f64) -> (usize, usize) {
+    let out = ((half - cut) / (2.0 * half) * (n as f64 - 1.0)).round().max(0.0) as usize;
+    let out = out.min((n - 1) / 2);
+    (out, n - 1 - out)
+}
+
+impl Square {
+    /// Outside `cut` the land goes on as it is at its edge, whatever was there: no cliff for the light to find.
+    fn cut_out(&mut self, half: f64, cut: [f64; 2]) {
+        let n = self.n;
+        let [(west, east), (north, south)] = cut.map(|c| points_in(n, half, c));
+        for row in self.heights.chunks_exact_mut(n) {
+            let (first, last) = (row[west], row[east]);
+            row[..west].fill(first);
+            row[east..].fill(last);
+        }
+        for r in (0..north).chain(south + 1..n) {
+            let edge = r.clamp(north, south) * n;
+            self.heights.copy_within(edge..edge + n, r * n);
+        }
+    }
+}
+
+impl Cover {
+    /// Outside `cut` nothing covers the land.
+    fn cut_out(&mut self, half: f64, cut: [f64; 2]) {
+        let n = self.n;
+        let [(west, east), (north, south)] = cut.map(|c| points_in(n, half, c));
+        for (k, texel) in self.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if !(west..=east).contains(&(k % n)) || !(north..=south).contains(&(k / n)) {
+                *texel = [0; 4];
+            }
+        }
     }
 }
 
@@ -441,6 +530,47 @@ pub(crate) mod tests {
         assert!(Pack::read("<!doctype html>", Quality::High).is_none());
         assert!(Pack::read(&META.replace("\"v\": 1", "\"v\": 2"), Quality::High).is_none(), "a newer kind");
         assert!(Pack::read(&META.replace("h5.gz", "../h5.gz"), Quality::High).is_none(), "a name, not a path");
+    }
+
+    /// Zillertal Arena's outline's box: 19.4 km by 4.8 km.
+    const LONG: [f64; 4] = [11.874, 47.212, 12.131, 47.255];
+
+    #[test]
+    fn an_elongated_resort_is_cut_as_a_rectangle_a_square_one_is_not() {
+        let [east, south] = cut_round(LONG, 10560.0);
+        assert_eq!(east, 10560.0, "the long way all of it");
+        assert!((4800.0..5000.0).contains(&south) && south % 40.0 == 0.0, "{south}");
+        assert_eq!(cut_round([11.0, 47.0, 11.1, 47.06], 4600.0), [4600.0; 2], "about as wide as it's long");
+        assert_eq!(cut_round([11.0, 47.0, 11.03, 47.002], 1940.0), [1940.0; 2], "small: the land beside it takes it all");
+    }
+
+    #[test]
+    fn what_is_cut_off_goes_on_as_the_edge_with_nothing_on_it() {
+        let n = 9; // 10 m apart
+        let mut land = Square { n, heights: (0..n * n).map(|i| i as f32).collect() };
+        land.cut_out(40.0, [40.0, 20.0]);
+        assert_eq!(land.heights[..9], land.heights[18..27]);
+        assert_eq!(land.heights[18 + 4], 22.0);
+        assert_eq!(land.heights[8 * 9 + 4], 58.0, "the last row kept is the seventh");
+        let mut cover = Cover { n, rgba: vec![255; n * n * 4] };
+        cover.cut_out(40.0, [20.0, 40.0]);
+        assert_eq!((cover.rgba[4], cover.rgba[2 * 4], cover.rgba[6 * 4], cover.rgba[7 * 4]), (0, 255, 255, 0));
+    }
+
+    #[test]
+    fn a_pack_with_a_cut_has_its_smaller_files_taken() {
+        let meta = META.replace(
+            "\"credits\"",
+            r#""cutM": [40, 20], "cutHeights": {"5": {"file": "x5.gz", "n": 17, "min": 100, "bytes": 2}},
+            "cutCover": {"10": {"file": "x10.gz", "n": 9, "bytes": 1}}, "credits""#,
+        );
+        let mut pack = Pack::read(&meta, Quality::High).unwrap();
+        assert_eq!(pack.files().iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["x5.gz", "x10.gz"]);
+        assert!(pack.provide(0, encode(&[100.0; 17 * 17], 17, 100.0)) && pack.provide(1, vec![9; 9 * 9 * 4]));
+        let land = pack.land().unwrap();
+        assert_eq!((land.cut_m, land.cover.rgba[0], land.cover.rgba[4 * 9 * 4]), ([40.0, 20.0], 0, 9));
+        // None of them for this quality: the whole square's.
+        assert_eq!(Pack::read(&meta, Quality::Medium).unwrap().files()[0].file, "h10.gz");
     }
 
     #[test]
