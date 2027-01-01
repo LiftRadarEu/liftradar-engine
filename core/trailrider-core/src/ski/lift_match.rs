@@ -463,6 +463,9 @@ fn push_new(list: &mut Vec<String>, value: Option<&String>) {
     }
 }
 
+/// The most a cabin holds: more is a slip on the map (Flaine's Grandes Platières has 2080, its people an hour).
+const MAX_SEATS: u32 = 250;
+
 /// What the map says of a lift: its type, seats, bubble, heating, tunnel, and its speed from the ride time,
 /// over its whole line and climb (a speed out of SPEEDS is left out, as a mistake on the map).
 fn facts_of(lift: &SkiLift, frame: &Frame) -> LiftFacts {
@@ -470,7 +473,7 @@ fn facts_of(lift: &SkiLift, frame: &Frame) -> LiftFacts {
     let speed = lift.duration.filter(|&d| d > 0.0).map(|d| length / d).filter(|v| (SPEEDS[0]..=SPEEDS[1]).contains(v));
     LiftFacts {
         lift_type: lift.kind.clone(),
-        seats: lift.occupancy.filter(|&n| n > 0),
+        seats: lift.occupancy.filter(|n| (1..=MAX_SEATS).contains(n)),
         bubble: lift.bubble.unwrap_or(false),
         heating: lift.heating.unwrap_or(false),
         tunnel: lift.tunnel.unwrap_or(false),
@@ -500,6 +503,18 @@ mod tests {
     fn lifts(json: &str, lr: &str, at: Point2) -> Vec<ResortLift> {
         let data = SkiData::merge("", &[Some(json)]).unwrap();
         lifts_of_resort(&data, lr, crate::earth::to_mercator(at[0], at[1]), 40_075_016.68, at[1])
+    }
+
+    #[test]
+    fn a_lift_has_no_more_seats_than_a_cabin_holds() {
+        let seats = |n: u32| {
+            let json = format!(
+                r#"{{"v":1,"areas":[],"lifts":[{{"type":"gondola","lr":"at/s","areas":[],"occupancy":{n},
+                "c":[[12.56979,47.64887,1072],[12.57916,47.64274,1254]]}}]}}"#
+            );
+            lifts(&json, "at/s", [12.57, 47.645])[0].facts.seats
+        };
+        assert_eq!([seats(0), seats(24), seats(250), seats(2080)], [None, Some(24), Some(250), None]);
     }
 
     #[test]
